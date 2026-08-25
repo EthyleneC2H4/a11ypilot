@@ -155,6 +155,9 @@ class NaiveSummarizer:
 
     摘要为确定性 stub 文本（MVP 不调真模型；真实 LLM 摘要接入位在 provider 层，
     见根目录成本纪律：只用免费节点）。
+    A1 语义（ROADMAP §8.3）：stub 路径每次 render 重算并覆盖旧文本——被摘要区
+    增长后覆盖范围跟进，不再停在首触时刻；仅 LLM 版（summary_frozen=True）
+    的真摘要受保护不被覆盖。
     """
 
     def __init__(self, budget_tokens: int, trigger: float = 0.8, keep_last: int = 2) -> None:
@@ -164,6 +167,7 @@ class NaiveSummarizer:
         self.entries: list[Entry] = []
         self.summary: str | None = None
         self.summarized_upto = 0
+        self.summary_frozen = False   # True ⇒ render 不以 stub 覆盖现有摘要（LLM 版置位）
         self.stats = RenderStats()
 
     def ingest(self, step: int, kind: str, text: str) -> None:
@@ -173,7 +177,7 @@ class NaiveSummarizer:
         total = est_tokens("\n".join(e.text for e in self.entries)) + 40
         self.stats.anchors_lost = 0          # 单次渲染计数器归零（每步都会渲染）
         if total > self.budget * self.trigger:
-            if self.summary is None:         # 已有摘要（如子类 LLM 版）不覆盖
+            if self.summary is None or not self.summary_frozen:   # A1：stub 每次重算
                 head = " ".join(
                     e.text.splitlines()[0] for e in self.entries[: -self.keep_last]
                 )
@@ -278,9 +282,10 @@ class NaiveLLMSummarizer(NaiveSummarizer):
                 self.llm_calls += 1
                 self.summary = f"[summary by {getattr(self.summarize_fn, 'model', 'llm')}] " \
                                f"{text.strip()[:400]}"
+                self.summary_frozen = True   # 真摘要一次生成后冻结（A1：stub 不覆盖）
                 self.summarized_upto = len(self.entries) - self.keep_last
             except Exception:
-                pass                        # 降级：父类 stub 路径接管
+                pass                        # 降级：父类 stub 路径接管（保持滚动重算）
         return super().render()
 
 

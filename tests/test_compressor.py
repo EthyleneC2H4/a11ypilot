@@ -5,6 +5,7 @@ from __future__ import annotations
 from a11ypilot.compressor import (
     ANCHOR_PREFIXES,
     HistoryCompressor,
+    NaiveLLMSummarizer,
     NaiveSummarizer,
     NullCompressor,
     est_tokens,
@@ -93,6 +94,37 @@ def test_naive_under_budget_keeps_recent_raw():
     _feed(n, [("snapshot", SNAP_HOME)])
     out = n.render()
     assert n.summary is None and SNAP_HOME in out
+
+
+def test_naive_stub_summary_tracks_history_growth():
+    """A1：stub 摘要每次 render 重算——被摘要区增长后覆盖范围跟进（不再停在首触时刻）。
+
+    旧实现把 stub 冻结在首次触发时刻的「前 N 步」，此后被摘要区继续增长而
+    摘要文本不动；本测试以覆盖步数随 ingest 推进固化 whichever 语义。
+    """
+    n = NaiveSummarizer(budget_tokens=60, keep_last=1)
+    n.ingest(1, "snapshot", SNAP_HOME)
+    first = n.render()
+    n.ingest(2, "snapshot", SNAP_ITEM)
+    second = n.render()
+    assert "前 0 步" in first
+    assert "前 1 步" in second and "前 0 步" not in second
+
+
+def test_naive_llm_summary_frozen_against_stub_overwrite():
+    """LLM 版真摘要一次生成后冻结（llm_calls 对称性）；stub 降级路径不受影响。"""
+    def fn(_raw):
+        return "压缩后的语义摘要"
+
+    n = NaiveLLMSummarizer(budget_tokens=60, keep_last=1, summarize_fn=fn)
+    n.ingest(1, "snapshot", SNAP_HOME)
+    n.ingest(2, "snapshot", SNAP_ITEM)
+    out1 = n.render()
+    assert n.llm_calls == 1 and "压缩后的语义摘要" in out1
+    n.ingest(3, "snapshot", SNAP_ITEM.replace("1 item", "2 items"))
+    out2 = n.render()
+    assert n.llm_calls == 1                        # 不重复调用
+    assert "压缩后的语义摘要" in out2              # 真摘要不被 stub 覆盖
 
 
 def test_est_tokens_proxy():
