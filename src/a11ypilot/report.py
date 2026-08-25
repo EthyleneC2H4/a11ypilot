@@ -164,6 +164,8 @@ def build_html_report(report: SuiteReport, title: str = "A11yPilot 三方对比�
 · token 口径为 chars//4 代理，非真实 tokenizer 计数。<br>
 · avg LLM 调用 = 每回合策略层模型调用次数均值：脚本/门控策略恒为 0；
   naive-LLM 臂比 a11ypilot 臂多付的摘要调用由此列可审计（对照公平性）。<br>
+· prompt token 账不含重试迭代与终态步（期间不渲染）；LLM 策略的重试调用
+  次数由 avg LLM 调用列单独审计（A3 口径，引用 token 数时须注明）。<br>
 · 当前策略层为脚本/门控确定性策略：同配置各重复结果一致 ⇒ CI 宽度退化为 0，
   属预期现象；真模型方差数据待 LLMPolicy 接入免费端点后补充。<br>
 · 真实模型调用仅走 NVIDIA 托管 Nemotron 免费端点（成本纪律见 README）。

@@ -48,7 +48,8 @@ uv run pytest -q -m real_browser           # 真浏览器冒烟（15 步任务 f
 - 策略层三档（诚实口径）：ScriptedPolicy 不读上下文 ⇒ 三臂成功率相同；
   **AnchorGatePolicy 读上下文** ⇒ 分化表已出（naive 臂成功率 0%——CART 锚点被摘要
   蒸发后策略诚实放弃；`uv run a11ypilot experiment` 可复现）；LLMPolicy 真模型数字
-  待免费端点 key 配置。token 口径 = chars//4 代理，诚实标注；bootstrap CI 已内建。
+  待免费端点 key 配置。token 口径 = chars//4 代理，诚实标注（重试步不计入 prompt
+  token，重试成本由 llm_calls 埋点另计）；bootstrap CI 已内建。
 
 ## 压缩器的三条机制级差异（对 browser-use 内置 compaction）
 

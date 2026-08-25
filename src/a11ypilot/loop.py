@@ -125,6 +125,9 @@ def run_task(
     token 记账语义（招牌数字契约）：每成功执行一步后累计 mem.render() 的
     token——该渲染同时作为下一步 next_action(context) 的策略输入；重试与
     终态步不重复计入。LLM 策略的额外调用成本单独埋点（policy.llm_calls）。
+    A3 口径注明（ROADMAP §8.3）：重试迭代与终态步不渲染、不计入
+    prompt_tokens；LLM 策略下重试真实发生的 API 调用由 EpisodeResult.llm_calls
+    单独体现——引用 token 数时须注明「重试步不计」，报告页口径说明同步。
 
     accept：任务验收函数（browser → bool）。None 时默认订单判定（下单类
     任务语义）；Phase C 任务集按任务注入各自断言。
