@@ -19,9 +19,10 @@ from a11ypilot.harness import (
     DIVERGENCE_BUDGET,
     evaluate_divergence,
     evaluate_llm,
+    make_naive_llm_arm,
     run_divergence_episode,
 )
-from a11ypilot.loop import run_task
+from a11ypilot.loop import ScriptedPolicy, run_task
 from a11ypilot.policy import LLMPolicy
 from a11ypilot.provider import FakeProvider, OpenAICompatProvider, ProviderError
 from a11ypilot.webjudge import RealWebJudge
@@ -147,6 +148,40 @@ def test_naive_llm_summarizer_calls_fn_and_falls_back():
     assert n2.llm_calls == 0 and "[summary]" in out2     # 降级 stub 路径
 
 
+def test_make_naive_llm_arm_wires_provider_summarizer():
+    """A2 闭环：make_naive_llm_arm 真实存在（此前仅在 evaluate_llm docstring
+    中被引用而无定义），工厂产物为接好 provider 的 NaiveLLMSummarizer，
+    摘要调用独立埋点、摘要前缀标注来源模型。"""
+    provider = FakeProvider(rule=lambda s, u: "要点摘要")
+    comp = make_naive_llm_arm(provider, budget=60)()
+    assert isinstance(comp, NaiveLLMSummarizer) and comp.summarize_fn is not None
+
+    for i in range(4):
+        comp.ingest(i + 1, "snapshot",
+                    f"URL: https://shop.local/p{i}\nCART: {i} item(s)")
+    out = comp.render()
+    assert comp.llm_calls == 1
+    assert "[summary by llm]" in out                     # FakeProvider 无 .model → 'llm'
+    assert provider.seen                                 # 摘要请求确实经 provider 发出
+
+
+def test_summary_llm_calls_surface_in_episode_result():
+    """A2 闭环：压缩器侧摘要调用经 run_task 透出 EpisodeResult.summary_llm_calls
+    ——「naive 多付的摘要成本」有了完整数据通路（compressor → result → 报告）。"""
+    def fn(_raw):
+        return "压缩后的语义摘要"
+
+    comp = NaiveLLMSummarizer(budget_tokens=60, keep_last=1, summarize_fn=fn)
+    res = _run(ScriptedPolicy(["goto:home", "click:Search products",
+                               "type:query|wireless mouse", "click:Go", "done"]),
+               None, budget=60, compressor=comp)
+    assert comp.llm_calls >= 1
+    assert res.summary_llm_calls == comp.llm_calls
+
+    null_res = _run(ScriptedPolicy(["goto:home", "done"]), None)   # 默认 HistoryCompressor
+    assert null_res.summary_llm_calls == 0
+
+
 def test_real_webjudge_parses_verdicts():
     judge = RealWebJudge(FakeProvider())
     assert judge.parse_verdict("YES — 页面有订单号").startswith("YES")
@@ -188,3 +223,6 @@ def test_evaluate_llm_plumbing_with_fake_provider():
     # A2：LLM 策略的调用次数透出到臂级（每回合至少一次询问 ⇒ >0）
     assert all(r.avg_llm_calls is not None and r.avg_llm_calls > 0
                for r in reports)
+    # A2 闭环：摘要调用列同表透出；fail 原语首步即终止 ⇒ 摘要未触发恒 0（诚实呈现）
+    assert all(r.avg_summary_llm_calls is not None
+               and r.avg_summary_llm_calls == 0.0 for r in reports)

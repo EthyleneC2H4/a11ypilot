@@ -130,3 +130,14 @@ def test_naive_llm_summary_frozen_against_stub_overwrite():
 def test_est_tokens_proxy():
     assert est_tokens("") == 1
     assert est_tokens("a" * 40) == 10
+
+
+def test_compressors_expose_llm_calls_counter():
+    """F1 审计契约（A2 闭环）：三臂压缩器统一暴露 llm_calls 埋点属性。
+
+    对照公平性口径：压缩器侧模型调用（naive-LLM 摘要）与策略层调用分列
+    审计——Null/History/stub-Naive 恒 0，LLM 版在 render 中递增。
+    """
+    assert NullCompressor(100).llm_calls == 0
+    assert NaiveSummarizer(100).llm_calls == 0
+    assert HistoryCompressor(100).llm_calls == 0

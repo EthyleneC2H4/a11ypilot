@@ -160,15 +160,18 @@ def report(
     sr = run_suite(repeats=repeats, budget=budget, seed=DEFAULT_SEED)
     table = Table(show_lines=False)
     for col in ("配置臂", "成功率", "95% CI", "prompt tok", "溢出率", "锚点丢失",
-                "LLM调用"):
+                "LLM调用", "摘要调用"):
         table.add_column(col)
     for r in sr.arms:
         ci = (f"[{r.success_ci[0]:.2f}, {r.success_ci[1]:.2f}]"
               if r.success_ci else "—")
         llm_col = "—" if r.avg_llm_calls is None else f"{r.avg_llm_calls:.1f}"
+        sum_col = ("—" if r.avg_summary_llm_calls is None
+                   else f"{r.avg_summary_llm_calls:.1f}")
         table.add_row(
             r.arm, f"{r.success_rate:.0%}", ci, f"{r.avg_prompt_tokens:,}",
             f"{r.overflow_rate:.0%}", f"{r.avg_anchors_lost:.1f}", llm_col,
+            sum_col,
         )
     console.print(table)
     html_text = build_html_report(sr)
@@ -216,12 +219,17 @@ def experiment(
         raise typer.Exit(code=2)
     console.rule(f"[bold]LLMPolicy 三方对比（{provider.model} @ 免费端点）[/bold]")
     table = Table(show_lines=False)
-    for col in ("配置臂", "成功率", "平均步数", "溢出率", "锚点丢失"):
+    for col in ("配置臂", "成功率", "平均步数", "溢出率", "锚点丢失",
+                "策略LLM", "摘要LLM"):
         table.add_column(col)
     for r in evaluate_llm(provider, repeats=repeats):
+        llm_col = "—" if r.avg_llm_calls is None else f"{r.avg_llm_calls:.1f}"
+        sum_col = ("—" if r.avg_summary_llm_calls is None
+                   else f"{r.avg_summary_llm_calls:.1f}")
         table.add_row(
             r.arm, f"{r.success_rate:.0%}", f"{r.avg_steps:.1f}",
             f"{r.overflow_rate:.0%}", f"{r.avg_anchors_lost:.1f}",
+            llm_col, sum_col,
         )
     console.print(table)
     console.print(f"[dim]LLM 调用 {provider.stats.calls} 次，"

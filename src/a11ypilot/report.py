@@ -68,7 +68,8 @@ def build_html_report(report: SuiteReport, title: str = "A11yPilot 三方对比�
             f'<td class="num">{r.overflow_rate:.0%}</td>'
             f'<td class="num">{_fmt_ci(r.overflow_ci)}</td>'
             f'<td class="num">{r.avg_anchors_lost:.1f}</td>'
-            f'<td class="num">{_fmt_llm_calls(r.avg_llm_calls)}</td></tr>'
+            f'<td class="num">{_fmt_llm_calls(r.avg_llm_calls)}</td>'
+            f'<td class="num">{_fmt_llm_calls(r.avg_summary_llm_calls)}</td></tr>'
         )
 
     # 分任务热力图：行=任务，列=臂；单元格=成功/失败 + 溢出标记
@@ -144,7 +145,8 @@ def build_html_report(report: SuiteReport, title: str = "A11yPilot 三方对比�
 <h2>主表（臂级汇总）</h2>
 <table>
 <tr><th>配置臂</th><th>成功率</th><th>95% CI</th><th>平均步数</th>
-<th>prompt tok</th><th>溢出率</th><th>95% CI</th><th>锚点丢失</th><th>avg LLM 调用</th></tr>
+<th>prompt tok</th><th>溢出率</th><th>95% CI</th><th>锚点丢失</th>
+<th>avg LLM 调用</th><th>avg 摘要调用</th></tr>
 {''.join(rows)}
 </table>
 
@@ -162,8 +164,10 @@ def build_html_report(report: SuiteReport, title: str = "A11yPilot 三方对比�
 · 溢出率 = rendered_tokens &gt; 预算 或 截断标志置位的任务占比（提案 §4.4）。<br>
 · 锚点丢失 = 原始历史出现过、渲染结果中消失的 URL:/CART:/FORM:/ERROR: 行数。<br>
 · token 口径为 chars//4 代理，非真实 tokenizer 计数。<br>
-· avg LLM 调用 = 每回合策略层模型调用次数均值：脚本/门控策略恒为 0；
-  naive-LLM 臂比 a11ypilot 臂多付的摘要调用由此列可审计（对照公平性）。<br>
+· avg LLM 调用 = 每回合策略层模型调用次数均值：脚本/门控策略恒为 0。<br>
+· avg 摘要调用 = 每回合压缩器侧模型调用次数均值——naive 臂升级真 LLM
+  摘要后（experiment --live 通路）多付的摘要成本在此独立可见，与策略层
+  调用分列计数以满足对照公平性埋点审计；离线 stub 摘要及其余两臂恒为 0。<br>
 · prompt token 账不含重试迭代与终态步（期间不渲染）；LLM 策略的重试调用
   次数由 avg LLM 调用列单独审计（A3 口径，引用 token 数时须注明）。<br>
 · 当前策略层为脚本/门控确定性策略：同配置各重复结果一致 ⇒ CI 宽度退化为 0，

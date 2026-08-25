@@ -99,12 +99,14 @@ def test_canonical_evaluate_numbers_unchanged():
 def test_suite_report_carries_avg_llm_calls():
     """A2（ROADMAP §8.3）：套件级 llm_calls 审计口径透出。
 
-    ScriptedPolicy 不调模型 ⇒ 恒 0；管道先通，LLM 策略接入后 naive-LLM 臂
-    多付的摘要调用次数由此列可审计（对照公平性，AGENTS.md #1）。
+    ScriptedPolicy 不调模型 ⇒ 两列恒 0：avg_llm_calls（策略层）与
+    avg_summary_llm_calls（压缩器侧摘要调用，naive-LLM 摘要版专用埋点，
+    离线 stub 摘要恒 0）。两列分列计数满足对照公平性审计（AGENTS.md #1）。
     """
     sr = run_suite(repeats=1, seed=DEFAULT_SEED)
     assert all(rec.llm_calls == 0 for rec in sr.records)
     assert all(r.avg_llm_calls == 0.0 for r in sr.arms)
+    assert (all(r.avg_summary_llm_calls == 0.0 for r in sr.arms))
 
 
 # ---- HTML 报告 ----

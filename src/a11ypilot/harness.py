@@ -15,7 +15,12 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
-from .compressor import HistoryCompressor, NaiveSummarizer, NullCompressor
+from .compressor import (
+    HistoryCompressor,
+    NaiveLLMSummarizer,
+    NaiveSummarizer,
+    NullCompressor,
+)
 from .fake_browser import BrowserState, FakeBrowser
 from .loop import EpisodeResult, ScriptedPolicy, run_task
 from .policy import AnchorGatePolicy, LLMPolicy
@@ -65,12 +70,13 @@ class ArmReport:
     success_ci: tuple[float, float] | None = None    # bootstrap 95% CI（percentile）
     overflow_ci: tuple[float, float] | None = None
     avg_llm_calls: float | None = None   # A2 审计口径：每回合策略层模型调用均值；None=未采集
+    avg_summary_llm_calls: float | None = None   # A2 闭环：每回合压缩器侧（摘要）调用均值
 
 
 def _arm_report(arm: str, episodes: list[EpisodeResult],
                 success_ci: tuple[float, float] | None = None,
                 overflow_ci: tuple[float, float] | None = None) -> ArmReport:
-    """episodes → 臂级汇总（A2：llm_calls 一并聚合，四条评测通路共用）。"""
+    """episodes → 臂级汇总（A2：策略层与压缩器侧 llm_calls 分列聚合，四条评测通路共用）。"""
     n = len(episodes)
     return ArmReport(
         arm=arm,
@@ -82,6 +88,9 @@ def _arm_report(arm: str, episodes: list[EpisodeResult],
         success_ci=success_ci,
         overflow_ci=overflow_ci,
         avg_llm_calls=sum(e.llm_calls for e in episodes) / n if n else None,
+        avg_summary_llm_calls=(
+            sum(e.summary_llm_calls for e in episodes) / n if n else None
+        ),
     )
 
 
@@ -130,6 +139,7 @@ class EpisodeRecord:
     overflow: bool
     anchors_lost: int
     llm_calls: int = 0             # A2：策略层模型调用数（套件级审计透出用）
+    summary_llm_calls: int = 0     # A2 闭环：压缩器侧摘要调用数（naive-LLM 臂专用埋点）
     traces_summary: str = ""       # 失败案例附录用：末几步动作摘要
 
 
@@ -191,6 +201,7 @@ def run_suite(
                         success=res.success, steps=res.steps,
                         prompt_tokens=res.prompt_tokens, overflow=res.overflow,
                         anchors_lost=res.anchors_lost, llm_calls=res.llm_calls,
+                        summary_llm_calls=res.summary_llm_calls,
                         traces_summary=tail,
                     )
                 )
@@ -212,6 +223,9 @@ def run_suite(
                 success_ci=bootstrap_ci(succ_vals, seed=seed + hash(arm) % 1000),
                 overflow_ci=bootstrap_ci(ovf_vals, seed=seed + 500 + hash(arm) % 1000),
                 avg_llm_calls=sum(r.llm_calls for r in recs) / n if n else None,
+                avg_summary_llm_calls=(
+                    sum(r.summary_llm_calls for r in recs) / n if n else None
+                ),
             )
         )
     return SuiteReport(
@@ -268,15 +282,40 @@ def evaluate_divergence(repeats: int = 3, budget: int = DIVERGENCE_BUDGET) -> li
     return reports
 
 
+def make_naive_llm_arm(provider, budget: int):
+    """naive 臂真 LLM 摘要版工厂（Phase B）：summarize_fn 走同一免费端点。
+
+    对照公平性（ROADMAP §2.4）：与策略层共用同一 provider 实例（同模型同
+    参数）；摘要调用次数由 NaiveLLMSummarizer.llm_calls 埋点，经
+    EpisodeResult.summary_llm_calls 透出至报告「avg 摘要调用」列——
+    a11ypilot/no-compress 臂压缩零模型调用，这笔「naive 多付的摘要成本」
+    在该列独立可见，与策略层 avg LLM 调用列分开审计。
+    """
+    def summarize(raw: str) -> str:
+        return provider.complete(
+            "把浏览器操作历史压缩为一段要点摘要，保留页名与关键状态行，"
+            "不超过 120 字。",
+            raw,
+            max_tokens=256,
+        )
+
+    summarize.model = getattr(provider, "model", "llm")   # 摘要前缀标注来源模型
+    return lambda: NaiveLLMSummarizer(budget, summarize_fn=summarize)
+
+
 def evaluate_llm(provider, repeats: int = 1, budget: int = BUDGET_TOKENS) -> list[ArmReport]:
     """LLMPolicy 三臂对比（Phase B 真模型通路；免费端点限流请控制 repeats）。
 
-    对照公平性：三臂共享同一 provider 实例（同模型同参数）；naive 臂如需
-    LLM 摘要版用 make_naive_llm_arm 注入 summarize_fn——摘要调用次数单独埋点。
+    对照公平性：三臂共享同一 provider 实例（同模型同参数）；naive 臂经
+    make_naive_llm_arm 升级为真 LLM 摘要版——摘要调用独立埋点
+    （EpisodeResult.summary_llm_calls → ArmReport.avg_summary_llm_calls），
+    与策略层 llm_calls 分列审计。
     """
     reports = []
     goal = "在 ShopLocal 购买 Wireless Mouse M100 并完成下单"
     for arm in ARMS:
+        factory = (make_naive_llm_arm(provider, budget)
+                   if arm == "naive-summarize" else make_arm(arm, budget))
         episodes: list[EpisodeResult] = []
         for _ in range(repeats):
             state = BrowserState(fail_once={"Add to cart"})
@@ -284,7 +323,7 @@ def evaluate_llm(provider, repeats: int = 1, budget: int = BUDGET_TOKENS) -> lis
             policy = LLMPolicy(provider)
             episodes.append(
                 run_task(browser, policy, task_name=f"llm-{arm}",
-                         budget_tokens=budget, compressor=make_arm(arm, budget)(),
+                         budget_tokens=budget, compressor=factory(),
                          goal=goal)
             )
         reports.append(_arm_report(arm, episodes))

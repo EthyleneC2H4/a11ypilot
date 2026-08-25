@@ -50,6 +50,7 @@ class EpisodeResult:
     final_context: str = ""
     stats: RenderStats | None = None
     llm_calls: int = 0     # 策略层 LLM 调用次数（三臂成本对称性审计；脚本策略=0）
+    summary_llm_calls: int = 0   # 压缩器侧模型调用次数（naive-LLM 摘要成本审计；离线 stub 恒 0）
 
 
 class ScriptedPolicy:
@@ -218,4 +219,5 @@ def run_task(
         final_context=rendered_final,
         stats=mem.stats,
         llm_calls=getattr(policy, "llm_calls", 0),
+        summary_llm_calls=getattr(mem, "llm_calls", 0),
     )

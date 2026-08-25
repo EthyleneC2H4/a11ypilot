@@ -51,6 +51,7 @@ class HistoryCompressor:
         self.entries: list[Entry] = []
         self._archive: dict[str, str] = {}      # obs_id -> 原文（回放句柄）
         self.stats = RenderStats()
+        self.llm_calls = 0   # 压缩器侧模型调用埋点（本臂恒 0；三臂接口对齐）
 
     def ingest(self, step: int, kind: str, text: str) -> None:
         self.entries.append(Entry(step, kind, text))
@@ -168,6 +169,7 @@ class NaiveSummarizer:
         self.summary: str | None = None
         self.summarized_upto = 0
         self.summary_frozen = False   # True ⇒ render 不以 stub 覆盖现有摘要（LLM 版置位）
+        self.llm_calls = 0   # 压缩器侧模型调用埋点（stub 恒 0；LLM 版在 render 中递增）
         self.stats = RenderStats()
 
     def ingest(self, step: int, kind: str, text: str) -> None:
@@ -227,6 +229,7 @@ class NullCompressor:
         self.budget = budget_tokens
         self.entries: list[Entry] = []
         self.stats = RenderStats()
+        self.llm_calls = 0   # 压缩器侧模型调用埋点（本臂恒 0；三臂接口对齐）
 
     def ingest(self, step: int, kind: str, text: str) -> None:
         self.entries.append(Entry(step, kind, text))
@@ -267,9 +270,12 @@ class NaiveLLMSummarizer(NaiveSummarizer):
 
     def render(self) -> str:
         total = est_tokens("\n".join(e.text for e in self.entries)) + 40
+        # 触发守卫用「未冻结」而非「summary 为空」：主环每步渲染，首次触发时
+        # entries 常≤keep_last，stub 会先占住 summary 槽位——若只看 None，
+        # 真摘要将永无调用机会（A1 冻结语义：stub 滚动让位于一次真摘要）。
         if (
             self.summarize_fn is not None
-            and self.summary is None
+            and not self.summary_frozen
             and total > self.budget * self.trigger
             and len(self.entries) > self.keep_last
         ):
