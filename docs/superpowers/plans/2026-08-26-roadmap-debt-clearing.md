@@ -225,10 +225,33 @@ fixture 改造（try/except → skip）见上。
 - [x] `uv run pytest -q` 全绿（记录新的通过数）
 - [x] `uv run a11ypilot demo` EXIT=0；第④幕三方关系复验无损（溢出 100%/0%/0%，锚丢 0/&gt;0/0）
 - [x] `uv run pytest -q -m real_browser`（chromium 可用时）
-- [x] ROADMAP §8.3：A1/A2/A3/B1/B2(部分)/C2 条目标注「✅ 已修 2026-08-26」（保留原描述供追溯）；§8.4.1 注明前置已清偿
-- [x] 最终 Commit：`docs: ROADMAP §8 台账状态同步（A1/A2/A3/B1/B2-lite/C2 已修）`
+- [x] ROADMAP §8.3：A1/A2/A3/B1 标「✅ 已修 2026-08-26」；B2、C2 按**部分清偿**如实标注（保留原描述供追溯）；§8.4.1 注明前置已清偿
+- [x] 最终 Commit：`docs: ROADMAP §8 缺陷台账状态同步（A1/A2/A3/B1 已修；B2/C2 部分清偿）`
+
+### Task 6 追加：对抗式审查修复轮（同日）
+
+五镜头（invariant/sentinel/parity/honesty/completeness）工作流审查
+`310743d~1..HEAD` 全部改动，逐条对抗核实后 6 项确认（去重 5 件）、0 误报，
+全部修复并各自提交：
+
+- [x] F1（A·诚实口径）：报告页宣称「naive 多付的摘要调用可审计」但管道只聚合
+  policy 层计数 → A2 真闭环：压缩器侧 llm_calls 统一埋点，summary_llm_calls
+  经 EpisodeResult→EpisodeRecord→ArmReport 分列透出「avg 摘要调用」列；
+  make_naive_llm_arm 落地接入 evaluate_llm；顺带修复 stub 抢占 summary 槽位
+  致 LLM 摘要永不触发的潜伏缺陷（守卫改冻结语义）。commit cc9d4e5
+- [x] F2（B·对齐）：wishlist/cart 空购物车锚点 `[]` vs Fake `[empty]` →
+  JS 与静态 data-anchor 均补兜底。commit 69b17b8
+- [x] F3（B·协议）：真轨校验失败恒返回 snapshot，重试状态机与 ERROR: 锚点
+  白名单真轨失效 → PlaywrightBrowser.click 后探测可见 ERROR 降级 error 观察 +
+  失败路径冒烟。commit dec6fd9
+- [x] F4（C·对齐）：filter-status / review 成功提示为真轨独有观察 → 删除
+  （HTML+JS 同步），对齐 Fake「动作后快照逐字不变」。commit 69b17b8
+- [x] F5（B·完整性）：本台账同步即该项修复。
+- 收尾复验：88 离线测试全绿 + 真浏览器冒烟 7/7 + demo EXIT=0 + ruff clean；
+  报告 E2E 主表新列就位，套件关系无损（溢出 100%/0%/0%，锚丢 17.7>0）。
 
 ## 明确不做（本轮 defer）
 
 - 需用户动作：`experiment --live`（待 key）、WebArena 云主机（待批准）、judge 一致率人工标注。
-- 下一批债：B3（SHOP_DIR 打包）、C1（ref 反查升级）、C3（导航类验收强化——动套件语义需单独走数字流程）、C4（Mock 词表占位清理）、C5（校准窗口自动扫描工具）。
+- 下一批债：B3（SHOP_DIR 打包）、C1（ref 反查升级）、C3（导航类验收强化——动套件语义需单独走数字流程）、C4（Mock 词表占位清理）、C5（校准窗口自动扫描工具）；
+  本轮部分清偿残余：B2 手动安装路径文档化、C2 向量化挪到 record 时持久化。

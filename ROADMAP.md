@@ -185,33 +185,35 @@ SoM（Set-of-Mark）视觉兜底通道（aria 不可用时的降级感知）；c
 
 **A 级（影响实验口径的诚实性，优先修）**
 
-| # | 缺陷 | 影响 | 建议 |
-|---|---|---|---|
-| A1 | **NaiveSummarizer stub 摘要触发后不滚动**（compressor.py）：为保护 NaiveLLMSummarizer 不被覆盖，`if self.summary is None` 使 stub 也固定为首次文本，但 summarized_upto 继续推进 | 长任务 naive 臂的「摘要」内容陈旧——被摘要区在增长而摘要文本停在第一次触发时刻；对照臂语义有偏差 | stub 路径恢复每次 render 重算（仅 LLM 版受 None 保护），或摘要带 `(as of Sxx)` 戳并加测试固化 whichever 语义 |
-| A2 | **套件级无 llm_calls 汇总**（harness.py ArmReport）：EpisodeResult.llm_calls 已埋点但 run_suite 未透出到臂级报告 | 违反 §2.4 对照公平性审计要求——naive-LLM 臂比 a11ypilot 臂多付的摘要调用次数不可见 | ArmReport 加 avg_llm_calls 字段，run_suite 汇总，report.py 主表加列 |
-| A3 | **重试迭代不计 prompt_tokens**（loop.py 记账契约）：错误→重试期间不渲染不计数（MVP 遗留语义）；LLMPolicy 下重试真实发生 API 调用（llm_calls 已计）但 token 账未计 | 真模型实验的成本口径低估重试开销；脚本策略无感 | 二选一：保持并在报告口径注明「重试步不计」，或重试也渲染计数（会改招牌数字，需走数字变更流程） |
+| # | 缺陷 | 影响 | 建议 | 状态 |
+|---|---|---|---|---|
+| A1 | **NaiveSummarizer stub 摘要触发后不滚动**（compressor.py）：为保护 NaiveLLMSummarizer 不被覆盖，`if self.summary is None` 使 stub 也固定为首次文本，但 summarized_upto 继续推进 | 长任务 naive 臂的「摘要」内容陈旧——被摘要区在增长而摘要文本停在第一次触发时刻；对照臂语义有偏差 | stub 路径恢复每次 render 重算（仅 LLM 版受 None 保护），或摘要带 `(as of Sxx)` 戳并加测试固化 whichever 语义 | ✅ 已修 2026-08-26（stub 每次 render 重算 + `summary_frozen` 冻结保护 LLM 版） |
+| A2 | **套件级无 llm_calls 汇总**（harness.py ArmReport）：EpisodeResult.llm_calls 已埋点但 run_suite 未透出到臂级报告 | 违反 §2.4 对照公平性审计要求——naive-LLM 臂比 a11ypilot 臂多付的摘要调用次数不可见 | ArmReport 加 avg_llm_calls 字段，run_suite 汇总，report.py 主表加列 | ✅ 已修 2026-08-26（avg_llm_calls + avg_summary_llm_calls 分列透出；压缩器侧计数全链路接入；make_naive_llm_arm 落地并修复 stub 抢占槽位致 LLM 摘要永不触发的潜伏缺陷） |
+| A3 | **重试迭代不计 prompt_tokens**（loop.py 记账契约）：错误→重试期间不渲染不计数（MVP 遗留语义）；LLMPolicy 下重试真实发生 API 调用（llm_calls 已计）但 token 账未计 | 真模型实验的成本口径低估重试开销；脚本策略无感 | 二选一：保持并在报告口径注明「重试步不计」，或重试也渲染计数（会改招牌数字，需走数字变更流程） | ✅ 已修 2026-08-26（取「保持 + 口径注明」路线：loop docstring 与报告页口径说明同步） |
 
 **B 级（双轨不对等与覆盖缺口）**
 
-| # | 缺陷 | 影响 | 建议 |
-|---|---|---|---|
-| B1 | **HTML 店面缺 6 个扩展页面**（examples/shop/ 仅原始 7 页）：deals/filter/login/wishlist/orders/review 只有 FakeBrowser 实现 | 25 任务套件只能在 Fake 跑；真浏览器仅 canonical 任务可达——双轨覆盖不对等，「套件级真浏览器验证」暂不可能 | 补 6 个 HTML（data-anchor 锚点声明照 item/cart 模式）；冒烟测试扩一个扩展页代表（如 login 流） |
-| B2 | **chromium 二进制安装不可复现风险**：本机 playwright install 官方下载器卡死，实为 curl 并行分块手动装至 `~/Library/Caches/ms-playwright/chromium-1234` | 换机/CI 上 `-m real_browser` 可能因下载问题失败；INSTALLATION_COMPLETE 手工 touch | 文档化手动安装路径；或 CI 里预装浏览器缓存；考虑把 channel=chromium 的依赖写进冒烟测试 skipif 探测 |
-| B3 | **SHOP_DIR 相对 repo 布局硬编码**（playwright_browser.py parents[2]）：wheel 安装后 examples/shop 不随包分发 | pip 安装场景下 PlaywrightBrowser 默认构造直接 unknown page | examples 进 hatch 强制包含，或 SHOP_DIR 找不到时给出明确报错提示 |
+| # | 缺陷 | 影响 | 建议 | 状态 |
+|---|---|---|---|---|
+| B1 | **HTML 店面缺 6 个扩展页面**（examples/shop/ 仅原始 7 页）：deals/filter/login/wishlist/orders/review 只有 FakeBrowser 实现 | 25 任务套件只能在 Fake 跑；真浏览器仅 canonical 任务可达——双轨覆盖不对等，「套件级真浏览器验证」暂不可能 | 补 6 个 HTML（data-anchor 锚点声明照 item/cart 模式）；冒烟测试扩一个扩展页代表（如 login 流） | ✅ 已修 2026-08-26（6 页补齐 + login 成功/失败双路径冒烟；失败路径 error 观察语义已在 executor 层对齐——点击后可见 ERROR 探测降级） |
+| B2 | **chromium 二进制安装不可复现风险**：本机 playwright install 官方下载器卡死，实为 curl 并行分块手动装至 `~/Library/Caches/ms-playwright/chromium-1234` | 换机/CI 上 `-m real_browser` 可能因下载问题失败；INSTALLATION_COMPLETE 手工 touch | 文档化手动安装路径；或 CI 里预装浏览器缓存；考虑把 channel=chromium 的依赖写进冒烟测试 skipif 探测 | ◐ 部分（2026-08-26）：chromium 缺失 → fixture try/except 降级 SKIP 已做；手动安装路径文档化未做（转下一批） |
+| B3 | **SHOP_DIR 相对 repo 布局硬编码**（playwright_browser.py parents[2]）：wheel 安装后 examples/shop 不随包分发 | pip 安装场景下 PlaywrightBrowser 默认构造直接 unknown page | examples 进 hatch 强制包含，或 SHOP_DIR 找不到时给出明确报错提示 | — |
 
 **C 级（健壮性与小瑕疵，顺手修）**
 
-| # | 缺陷 | 影响 | 建议 |
-|---|---|---|---|
-| C1 | PlaywrightBrowser ref 反查依赖快照时的 role/name/nth 三元组缓存，DOM 变化后 nth 错位可能误点同名元素 | 真复杂页面误操作风险（本店面可控） | 升级为 playwright-mcp 式逐元素唯一 selector 快照 |
-| C2 | failure_kb 向量缓存纯内存、EVAL_SET 固定 4 条偏小 | 磁盘库重开重算（确定性无损，仅性能）；命中率结论样本量弱 | EVAL_SET 扩到 ≥12 条；向量化挪到 record 时持久化 |
-| C3 | report 失败附录截断 20 条、deep-navigation-tour 等 navigation 任务 accept 恒真 | 大规模失败时附录不全；导航类验收弱 | 附录分页或全量输出开关；navigation 类至少断言终点 URL/状态字段 |
-| C4 | MockWebJudge._vocab 占位未使用（代码注释已声明） | 无功能影响 | 真模型接入稳定后删除占位或落实词表逻辑 |
-| C5 | AnchorGatePolicy 校准窗口 [360,452] 与站点图/计划三方耦合，改动任一侧需重新校准（哨兵测试会拦，但要手工重调） | 维护摩擦 | 可写一个自动扫预算窗口的小工具，校准从手工变半自动 |
+| # | 缺陷 | 影响 | 建议 | 状态 |
+|---|---|---|---|---|
+| C1 | PlaywrightBrowser ref 反查依赖快照时的 role/name/nth 三元组缓存，DOM 变化后 nth 错位可能误点同名元素 | 真复杂页面误操作风险（本店面可控） | 升级为 playwright-mcp 式逐元素唯一 selector 快照 | — |
+| C2 | failure_kb 向量缓存纯内存、EVAL_SET 固定 4 条偏小 | 磁盘库重开重算（确定性无损，仅性能）；命中率结论样本量弱 | EVAL_SET 扩到 ≥12 条；向量化挪到 record 时持久化 | ◐ 部分清偿（2026-08-26）：EVAL_SET 扩至 12 条 + SEED_RECORDS 规范语料 ✅（实测两路 12/12，警报线钉 ≥0.9）；向量化持久化未做（转下一批） |
+| C3 | report 失败附录截断 20 条、deep-navigation-tour 等 navigation 任务 accept 恒真 | 大规模失败时附录不全；导航类验收弱 | 附录分页或全量输出开关；navigation 类至少断言终点 URL/状态字段 | — |
+| C4 | MockWebJudge._vocab 占位未使用（代码注释已声明） | 无功能影响 | 真模型接入稳定后删除占位或落实词表逻辑 | — |
+| C5 | AnchorGatePolicy 校准窗口 [360,452] 与站点图/计划三方耦合，改动任一侧需重新校准（哨兵测试会拦，但要手工重调） | 维护摩擦 | 可写一个自动扫预算窗口的小工具，校准从手工变半自动 | — |
 
 ### 8.4 改进方向建议（衔接 Phase F 与新发现）
 
 1. **A2+A3 修完后先跑 `experiment --live`**——真模型数字落地前把成本口径钉死，避免出数字后再返工口径。
+   （✅ 前置已清偿 2026-08-26：A1/A2/A3 已修，策略层与摘要层调用分列审计、重试口径已注明——key 配置后可直接开跑。）
 2. **B1 补齐后做「套件级真浏览器抽检」**：25 任务中随机 5 个在 PlaywrightBrowser 跑通即可宣称双轨套件对等。
+   （◐ 页面与失败路径语义已对齐（2026-08-26）；随机 5 任务抽检仍未做，做完前不得宣称「套件级双轨对等」。）
 3. **分化表的三点增强**（离线侧仍可做）：多 gate（FORM:/ERROR: 各一）、跨任务聚合分化率、gate 通过率与 anchors_lost 的剂量关系曲线。
 4. Phase F 原有项不变（SoM / chrome-devtools-mcp / 上游 PR / MCP server 化）；其中「向上游 browser-use 提 compaction 改进 PR」现在有了更强的弹药——离线分化表 + 套件报告可直接作附证。
