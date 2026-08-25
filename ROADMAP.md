@@ -154,3 +154,64 @@ SoM（Set-of-Mark）视觉兜底通道（aria 不可用时的降级感知）；c
 
 新增的关键实验资产：AnchorGatePolicy 离线分化表——在无 key 环境下把
 「压缩质量→成功率」因果通路做成确定性、可哨兵化的机制证明。
+
+## 8. 完成度盘点与改进清单（2026-08-25，Phase A–D 收工时点）
+
+> 本节写给下一个接手者：哪些是真完成、哪些是「结构完成但数字待补」、
+> 哪些是已知缺陷。按严重程度分级；每条给现象 → 影响 → 建议修法。
+
+### 8.1 完成度矩阵
+
+| 事项 | 状态 | 说明 |
+|---|---|---|
+| v1.0-① 真浏览器双轨 | ✅ 完成 | DoD 双跑通过；冒烟测试默认排除、手动触发 |
+| v1.0-② LLMPolicy 分化数据 | ◐ 结构完成 | 代码/管线/离线分化表 ✅；**真模型数字待 key** |
+| v1.0-③ 真 WebJudge 校准 | ◐ 结构完成 | RealWebJudge 已实现 + 离线解析测试；**与人工判定一致率待真模型** |
+| v1.0-④ 完整对比报告 | ✅ 完成 | 25 任务 × bootstrap CI × HTML 报告页；CI 退化诚实标注 |
+| v1.0-⑤ WebArena 子集 | ⬜ 未动 | Phase E，等云主机批准（§2.2） |
+| Phase D 经验库升级 | ✅ 完成 | 双检索对比 + 自动归档进 demo 第⑥幕 |
+| Phase F 可选深化 | ⬜ 未动 | SoM 兜底 / chrome-devtools-mcp / 上游 PR / MCP server 化 |
+
+### 8.2 阻塞待办（需要用户动作）
+
+1. **配置 `A11YPILOT_API_KEY` 后跑 `uv run a11ypilot experiment --live`**
+   ——补真模型成功率分化表（v1.0-② 的最后一步）。免费端点 ~40 req/min，
+   repeats 从 1 起步；响应磁盘缓存已内建，重跑不重复计费额度。
+2. **WebArena 云主机批准**——Phase E 开工前提；未批准前只做准备不租用。
+3. **judge 一致率小样本标注**——需要人工对 ~20 条轨迹给出 YES/NO 标签，
+   与 RealWebJudge 输出对账（v1.0-③ 收口）。
+
+### 8.3 已知缺陷与技术债
+
+**A 级（影响实验口径的诚实性，优先修）**
+
+| # | 缺陷 | 影响 | 建议 |
+|---|---|---|---|
+| A1 | **NaiveSummarizer stub 摘要触发后不滚动**（compressor.py）：为保护 NaiveLLMSummarizer 不被覆盖，`if self.summary is None` 使 stub 也固定为首次文本，但 summarized_upto 继续推进 | 长任务 naive 臂的「摘要」内容陈旧——被摘要区在增长而摘要文本停在第一次触发时刻；对照臂语义有偏差 | stub 路径恢复每次 render 重算（仅 LLM 版受 None 保护），或摘要带 `(as of Sxx)` 戳并加测试固化 whichever 语义 |
+| A2 | **套件级无 llm_calls 汇总**（harness.py ArmReport）：EpisodeResult.llm_calls 已埋点但 run_suite 未透出到臂级报告 | 违反 §2.4 对照公平性审计要求——naive-LLM 臂比 a11ypilot 臂多付的摘要调用次数不可见 | ArmReport 加 avg_llm_calls 字段，run_suite 汇总，report.py 主表加列 |
+| A3 | **重试迭代不计 prompt_tokens**（loop.py 记账契约）：错误→重试期间不渲染不计数（MVP 遗留语义）；LLMPolicy 下重试真实发生 API 调用（llm_calls 已计）但 token 账未计 | 真模型实验的成本口径低估重试开销；脚本策略无感 | 二选一：保持并在报告口径注明「重试步不计」，或重试也渲染计数（会改招牌数字，需走数字变更流程） |
+
+**B 级（双轨不对等与覆盖缺口）**
+
+| # | 缺陷 | 影响 | 建议 |
+|---|---|---|---|
+| B1 | **HTML 店面缺 6 个扩展页面**（examples/shop/ 仅原始 7 页）：deals/filter/login/wishlist/orders/review 只有 FakeBrowser 实现 | 25 任务套件只能在 Fake 跑；真浏览器仅 canonical 任务可达——双轨覆盖不对等，「套件级真浏览器验证」暂不可能 | 补 6 个 HTML（data-anchor 锚点声明照 item/cart 模式）；冒烟测试扩一个扩展页代表（如 login 流） |
+| B2 | **chromium 二进制安装不可复现风险**：本机 playwright install 官方下载器卡死，实为 curl 并行分块手动装至 `~/Library/Caches/ms-playwright/chromium-1234` | 换机/CI 上 `-m real_browser` 可能因下载问题失败；INSTALLATION_COMPLETE 手工 touch | 文档化手动安装路径；或 CI 里预装浏览器缓存；考虑把 channel=chromium 的依赖写进冒烟测试 skipif 探测 |
+| B3 | **SHOP_DIR 相对 repo 布局硬编码**（playwright_browser.py parents[2]）：wheel 安装后 examples/shop 不随包分发 | pip 安装场景下 PlaywrightBrowser 默认构造直接 unknown page | examples 进 hatch 强制包含，或 SHOP_DIR 找不到时给出明确报错提示 |
+
+**C 级（健壮性与小瑕疵，顺手修）**
+
+| # | 缺陷 | 影响 | 建议 |
+|---|---|---|---|
+| C1 | PlaywrightBrowser ref 反查依赖快照时的 role/name/nth 三元组缓存，DOM 变化后 nth 错位可能误点同名元素 | 真复杂页面误操作风险（本店面可控） | 升级为 playwright-mcp 式逐元素唯一 selector 快照 |
+| C2 | failure_kb 向量缓存纯内存、EVAL_SET 固定 4 条偏小 | 磁盘库重开重算（确定性无损，仅性能）；命中率结论样本量弱 | EVAL_SET 扩到 ≥12 条；向量化挪到 record 时持久化 |
+| C3 | report 失败附录截断 20 条、deep-navigation-tour 等 navigation 任务 accept 恒真 | 大规模失败时附录不全；导航类验收弱 | 附录分页或全量输出开关；navigation 类至少断言终点 URL/状态字段 |
+| C4 | MockWebJudge._vocab 占位未使用（代码注释已声明） | 无功能影响 | 真模型接入稳定后删除占位或落实词表逻辑 |
+| C5 | AnchorGatePolicy 校准窗口 [360,452] 与站点图/计划三方耦合，改动任一侧需重新校准（哨兵测试会拦，但要手工重调） | 维护摩擦 | 可写一个自动扫预算窗口的小工具，校准从手工变半自动 |
+
+### 8.4 改进方向建议（衔接 Phase F 与新发现）
+
+1. **A2+A3 修完后先跑 `experiment --live`**——真模型数字落地前把成本口径钉死，避免出数字后再返工口径。
+2. **B1 补齐后做「套件级真浏览器抽检」**：25 任务中随机 5 个在 PlaywrightBrowser 跑通即可宣称双轨套件对等。
+3. **分化表的三点增强**（离线侧仍可做）：多 gate（FORM:/ERROR: 各一）、跨任务聚合分化率、gate 通过率与 anchors_lost 的剂量关系曲线。
+4. Phase F 原有项不变（SoM / chrome-devtools-mcp / 上游 PR / MCP server 化）；其中「向上游 browser-use 提 compaction 改进 PR」现在有了更强的弹药——离线分化表 + 套件报告可直接作附证。
