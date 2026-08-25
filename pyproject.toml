@@ -8,6 +8,7 @@ license = { text = "MIT" }
 dependencies = [
     "typer>=0.12",
     "rich>=13.7",
+    "playwright>=1.49",
 ]
 
 [project.scripts]
@@ -32,3 +33,7 @@ select = ["E", "F", "I", "W"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not real_browser'"
+markers = [
+    "real_browser: 需要本地 chromium 的真浏览器冒烟测试（uv run pytest -m real_browser 手动触发）",
+]

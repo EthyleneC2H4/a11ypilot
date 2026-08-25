@@ -1,8 +1,9 @@
 """FakeBrowser：确定性站点图回放，产出 aria snapshot 文本。
 
-MVP 用确定性假浏览器替代 Playwright（离线可测可演示）；接口与真浏览器对齐
-（snapshot() / click(ref) / type(ref, text) / goto(page)），executor/session.py
-接入真 Playwright 时只需替换本模块。fail_once 注入一次性失败以演练重试状态机。
+MVP 用确定性假浏览器替代 Playwright（离线可测可演示）；实现 browser.Browser
+协议（snapshot() / click(ref) / type_text(ref, text) / goto(page)），
+executor 层的 PlaywrightBrowser 与本类接口对齐——loop/harness 不感知替身差异。
+fail_once 注入一次性失败以演练重试状态机。
 """
 
 from __future__ import annotations
@@ -178,6 +179,13 @@ class FakeBrowser:
         key = "email" if name == "email" else name
         self.state.form[key] = text
         return "snapshot", self.snapshot()
+
+    def order_placed(self) -> bool:
+        """Browser 协议终态判定：订单号已生成即下单成立。"""
+        return self.state.order_id is not None
+
+    def close(self) -> None:
+        """Browser 协议资源释放；Fake 回放无外部资源，no-op。"""
 
 
 def extract_ref(text: str) -> str | None:

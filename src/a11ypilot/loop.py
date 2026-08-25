@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .browser import Browser
 from .compressor import (
     HistoryCompressor,
     NaiveSummarizer,
@@ -20,8 +21,8 @@ from .compressor import (
     RenderStats,
     est_tokens,
 )
-from .fake_browser import FakeBrowser
 from .obs import dom_diff, find_ref
+from .policy import Policy
 
 MAX_RETRY = 2
 
@@ -47,17 +48,28 @@ class EpisodeResult:
     raw_history: str = ""
     final_context: str = ""
     stats: RenderStats | None = None
+    llm_calls: int = 0     # 策略层 LLM 调用次数（三臂成本对称性审计；脚本策略=0）
 
 
 class ScriptedPolicy:
-    """脚本策略：按计划推进；错误观察不推进指针（交给状态机重试同一意图）。"""
+    """脚本策略（Policy 协议实现）：按计划推进；错误观察不推进指针。
+
+    next_action(context) 的 context 参数被忽略——脚本不读上下文；
+    这正是 MVP「三臂成功率相同」的原因，Phase B 的 LLMPolicy 才真正读。
+    """
 
     def __init__(self, plan: list[str]) -> None:
         self.plan = plan
         self.cursor = 0
 
-    def next_action(self) -> str:
+    def start(self, goal: str) -> None:
+        return
+
+    def next_action(self, context: str = "") -> str:
         return self.plan[self.cursor]
+
+    def observe_error(self, obs_text: str) -> None:
+        return
 
     def advance(self) -> None:
         self.cursor += 1
@@ -67,7 +79,7 @@ class ScriptedPolicy:
         return self.cursor >= len(self.plan)
 
 
-def resolve_and_execute(browser: FakeBrowser, action: str, latest_snapshot: str):
+def resolve_and_execute(browser: Browser, action: str, latest_snapshot: str):
     """名字 → ref 的 grounding + 执行。返回 (obs_kind, obs_text)。"""
     m = ACTION_RE.match(action)
     if not m:
@@ -94,19 +106,25 @@ def resolve_and_execute(browser: FakeBrowser, action: str, latest_snapshot: str)
 
 
 def run_task(
-    browser: FakeBrowser,
-    policy: ScriptedPolicy,
+    browser: Browser,
+    policy: Policy,
     task_name: str,
     budget_tokens: int,
     compressor: HistoryCompressor | NaiveSummarizer | NullCompressor | None,
     goal_marker: str = "order id:",
+    goal: str = "",
 ) -> EpisodeResult:
     """单任务单次执行。
 
     溢出率形式化口径（提案 §4.4）：模型实际收到的上下文（rendered）超过预算，
     即「触达窗口上限或触发截断事件」——按步累计，任务级布尔。
+
+    token 记账语义（招牌数字契约）：每成功执行一步后累计 mem.render() 的
+    token——该渲染同时作为下一步 next_action(context) 的策略输入；重试与
+    终态步不重复计入。LLM 策略的额外调用成本单独埋点（policy.llm_calls）。
     """
     mem = compressor or NullCompressor(budget_tokens)
+    policy.start(goal)
     traces: list[StepTrace] = []
     prompt_tokens = 0
     overflow = False
@@ -114,9 +132,10 @@ def run_task(
     success = False
     prev_snapshot = browser.snapshot()
     retries = 0
+    current_ctx = ""
 
     while not policy.exhausted and step < 60:
-        action = policy.next_action()
+        action = policy.next_action(current_ctx)
         step += 1
         obs_kind, obs_text = resolve_and_execute(browser, action, prev_snapshot)
 
@@ -124,7 +143,7 @@ def run_task(
             mem.ingest(step, "note", obs_text)
             traces.append(StepTrace(step, action, "terminal"))
             if action.startswith("done"):
-                success = browser.state.order_id is not None
+                success = browser.order_placed()
                 break
             policy.advance()
             continue
@@ -133,6 +152,7 @@ def run_task(
 
         # ---- 失败恢复状态机：报错 → diff → 重 grounding → 有限重试 ----
         if obs_kind == "error":
+            policy.observe_error(obs_text)
             diff = dom_diff(prev_snapshot, browser.last_snapshot_text)
             if retries < MAX_RETRY:
                 retries += 1
@@ -153,6 +173,7 @@ def run_task(
 
         ctx = mem.render()               # 每步渲染的上下文 = 下一步 prompt 的历史部分
         prompt_tokens += est_tokens(ctx)
+        current_ctx = ctx
         if mem.stats.rendered_tokens > budget_tokens or mem.stats.truncated:
             overflow = True
         traces.append(StepTrace(step, action, obs_kind))
@@ -170,4 +191,5 @@ def run_task(
         raw_history=raw_history,
         final_context=rendered_final,
         stats=mem.stats,
+        llm_calls=getattr(policy, "llm_calls", 0),
     )

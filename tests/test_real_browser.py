@@ -1,0 +1,79 @@
+"""Phase A 冒烟测试：真浏览器通路（本地 mock 店面，file:// 零网络）。
+
+默认不跑（pyproject addopts 排除）；手动触发：
+    uv run pytest -q -m real_browser
+需要 chromium：uv run playwright install chromium
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from a11ypilot.browser import Browser
+from a11ypilot.compressor import HistoryCompressor
+from a11ypilot.harness import BUDGET_TOKENS, LONG_TASK_PLAN
+from a11ypilot.loop import ScriptedPolicy, run_task
+from a11ypilot.obs import find_ref
+from a11ypilot.playwright_browser import SHOP_DIR, PlaywrightBrowser
+
+pw = pytest.importorskip("playwright.sync_api")
+
+pytestmark = [
+    pytest.mark.real_browser,
+    pytest.mark.skipif(not SHOP_DIR.exists(), reason="examples/shop 不存在"),
+]
+
+
+@pytest.fixture()
+def real_browser():
+    with pw.sync_playwright() as p:
+        b = PlaywrightBrowser(sync_playwright=p)
+        yield b
+        b.close()
+
+
+def test_conforms_to_browser_protocol(real_browser):
+    assert isinstance(real_browser, Browser)
+
+
+def test_snapshot_has_url_anchor_and_refs(real_browser):
+    kind, text = real_browser.goto("home")
+    assert kind == "snapshot"
+    assert text.startswith("URL: file://")
+    assert "[ref=e" in text
+
+
+def test_fifteen_step_checkout_passes_on_real_browser(real_browser):
+    """DoD：同一 15 步下单任务在真浏览器跑通（与 Fake 双轨对齐）。"""
+    res = run_task(
+        real_browser,
+        ScriptedPolicy(list(LONG_TASK_PLAN)),
+        task_name="long-checkout-15",
+        budget_tokens=BUDGET_TOKENS,
+        compressor=HistoryCompressor(BUDGET_TOKENS, keep_last=2),
+    )
+    assert res.success is True
+    assert res.overflow is False
+    assert real_browser.order_placed() is True
+
+
+def test_fail_once_injection_matches_fake_semantics():
+    with pw.sync_playwright() as p:
+        b = PlaywrightBrowser(fail_once={"Add to cart"}, sync_playwright=p)
+        try:
+            b.goto("search")
+            ref = find_ref(b.snapshot(), "Wireless Mouse M100")
+            kind, _ = b.click(ref)
+            assert kind == "snapshot"
+            add_ref = find_ref(b.last_snapshot_text, "Add to cart")
+            kind1, text1 = b.click(add_ref)
+            assert kind1 == "error" and "detached while clicking" in text1
+            kind2, _ = b.click(add_ref)
+            assert kind2 == "snapshot"
+        finally:
+            b.close()
+
+
+def test_unknown_page_yields_error(real_browser):
+    kind, text = real_browser.goto("nonexistent")
+    assert kind == "error" and text.startswith("ERROR: unknown page")

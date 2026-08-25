@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Checkout - ShopLocal</title><script src="shop.js"></script></head>
+<body onload="initCheckoutPage()">
+  <main>
+    <h1>Checkout</h1>
+    <form onsubmit="return false">
+      <input type="text" aria-label="email" id="email" />
+      <input type="text" aria-label="full name" id="full name" />
+      <button type="button" id="place-order">Place order</button>
+    </form>
+    <p id="form-error" hidden></p>
+    <p data-anchor="FORM: empty">FORM: empty</p>
+  </main>
+</body>
+</html>
