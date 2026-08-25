@@ -1,4 +1,8 @@
-"""Phase D：失败经验库升级——离线 embedding 对照 + 自动归档。"""
+"""Phase D：失败经验库升级——离线 embedding 对照 + 自动归档。
+
+C2（ROADMAP §8.3）：检索质量对比统一跑在规范语料 SEED_RECORDS +
+12 条查询的 EVAL_SET 上；阈值按实测钉住（回归警报线，非精确断言）。
+"""
 
 from __future__ import annotations
 
@@ -8,23 +12,15 @@ from a11ypilot.failure_kb import (
     FailureKB,
     FailureRecord,
     HashingEmbedder,
+    SEED_RECORDS,
     try_neural_embedder,
 )
 from a11ypilot.fake_browser import BrowserState, FakeBrowser
 from a11ypilot.loop import ScriptedPolicy, run_task
 
-RECS = [
-    FailureRecord("checkout", "ERROR: element detached while clicking 'Add to cart'",
-                  "等待页面水合后重新 grounding 同一元素"),
-    FailureRecord("search", "ERROR: form invalid: email required",
-                  "回填表单必填字段再提交"),
-    FailureRecord("login", "ERROR: timeout waiting for selector '#pw'",
-                  "改用 a11y 树中的 textbox ref 而非 CSS 选择器"),
-]
-
 
 def _seed(kb):
-    for r in RECS:
+    for r in SEED_RECORDS:
         kb.record(r)
 
 
@@ -64,6 +60,28 @@ def test_compare_methods_reports_both_paths():
     assert all(0.0 <= m["hit@k"] <= 1.0 for m in result.values())
     # 至少一路检索能命中多数查询（机制有效性下限）
     assert max(m["hit@k"] for m in result.values()) >= 0.5
+
+
+def test_eval_set_has_twelve_queries():
+    """C2：命中率结论的样本量从 4 扩到 ≥12（ROADMAP §8.3-C2）。"""
+    assert len(EVAL_SET) >= 12
+    # want 子串必须能在规范语料的 fix_text 中找到（评测集与语料的一致性）
+    fixes = "\n".join(r.fix_text for r in SEED_RECORDS)
+    for _q, want in EVAL_SET:
+        assert want in fixes, f"want '{want}' 不在任何 SEED_RECORDS.fix_text 中"
+
+
+def test_compare_methods_hits_on_expanded_set():
+    """扩充后的命中率警报线（C2）：实测 bm25 与 embedding 均 12/12；钉 ≥0.9
+    （允许语料合法增长时至多失手 1 条），任一路显著退化在此显式失败。
+    注意 EVAL_SET 构词约束见 failure_kb.py 注释——FTS5 隐式 AND 下查询词
+    必须都在语料 token 表内，否则 BM25 整查询落空，属评测集构造错误而非机制退化。
+    """
+    kb = FailureKB()
+    _seed(kb)
+    result = kb.compare_methods(EVAL_SET, k=3)
+    assert result["embedding"]["hit@k"] >= 0.9
+    assert result["bm25"]["hit@k"] >= 0.9
 
 
 def test_neural_embedder_slot_returns_none_or_callable():

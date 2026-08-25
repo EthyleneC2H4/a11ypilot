@@ -120,18 +120,10 @@ def demo() -> None:
     console.print(f"[{color}]判定: {verdict}[/{color}]")
 
     console.rule("[bold]6. ★ 失败经验库：自动归档 + BM25/embedding 双检索[/bold]")
-    from .failure_kb import EVAL_SET, FailureKB, FailureRecord
+    from .failure_kb import EVAL_SET, FailureKB, SEED_RECORDS
 
     kb = FailureKB()
-    for rec in (
-        FailureRecord("history", "ERROR: element detached while clicking 'Add to cart'",
-                      "等待页面水合后重新 grounding 同一元素"),
-        FailureRecord("history", "ERROR: form invalid: email required",
-                      "回填表单必填字段再提交"),
-        FailureRecord("history", "ERROR: timeout waiting for selector",
-                      "改用 a11y 树 ref 而非 CSS 选择器"),
-        FailureRecord("history", "ERROR: unknown page", "核对站点图核对页面名"),
-    ):
+    for rec in SEED_RECORDS:               # C2：规范种子语料（8 错误族）
         kb.record(rec)
     run_task(FakeBrowser(BrowserState(fail_once={"Add to cart"})),
              ScriptedPolicy(["goto:search", "click:Wireless Mouse M100",

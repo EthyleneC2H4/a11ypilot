@@ -161,10 +161,46 @@ class FailureKB:
         return out
 
 
-# 固定评测集（DoD：检索质量对比小表的数据源；确定性可复现）
+# ---- 规范种子语料与评测集（C2 扩充：命中率结论的样本量加固）----
+# SEED_RECORDS 覆盖 FakeBrowser 错误族（detached / form 校验 / timeout /
+# unknown-page / not-editable / wishlist-empty），是 demo 第⑥幕与 Phase D
+# 测试共用的规范语料；EVAL_SET 的 want 子串逐条对应其中一条 fix_text。
+
+SEED_RECORDS: list[FailureRecord] = [
+    FailureRecord("checkout", "ERROR: element detached while clicking 'Add to cart'",
+                  "等待页面水合后重新 grounding 同一元素"),
+    FailureRecord("search", "ERROR: form invalid: email required",
+                  "回填表单必填字段再提交"),
+    FailureRecord("login", "ERROR: timeout waiting for selector '#pw'",
+                  "改用 a11y 树中的 textbox ref 而非 CSS 选择器"),
+    FailureRecord("navigation", "ERROR: unknown page 'products'",
+                  "核对站点图页面名拼写后重发 goto"),
+    FailureRecord("item", "ERROR: element detached: [ref=e2]",
+                  "DOM 变化后重新 snapshot 取新 ref 再点击"),
+    FailureRecord("review", "ERROR: form invalid: comment required",
+                  "回填评论内容再提交表单"),
+    FailureRecord("wishlist", "ERROR: wishlist empty",
+                  "先在心愿单保存商品再移动到购物车"),
+    FailureRecord("filter", "ERROR: not editable: 'Go' [ref=e2]",
+                  "确认目标是 textbox 再调用 type 原语"),
+]
+
+# 固定评测集：12 条 (query, want)。want 必须是 SEED_RECORDS 某 fix_text 的子串；
+# 新增/改动词条时先跑 test_compare_methods_hits_on_expanded_set 验收。
+# 构词约束（FTS5 隐式 AND）：查询词必须都存在于语料 token 表——真实重试场景中
+# 查询本就由报错原文构造，OOV 词会使 BM25 整查询落空；改述类词条（如 ⑨ 用
+# 域词表意「水合」）保留作两路检索的区分度来源。
 EVAL_SET: list[tuple[str, str]] = [
     ("element detached clicking add to cart", "重新 grounding"),
     ("form invalid email required", "必填字段"),
-    ("timeout waiting selector", "a11y 树 ref"),
-    ("unknown page navigation", "站点图核对"),
+    ("timeout waiting for selector", "a11y 树"),
+    ("unknown page navigation", "站点图"),
+    ("element detached ref e2 item", "新 ref"),
+    ("review form invalid comment", "回填评论"),
+    ("wishlist empty error", "心愿单保存"),
+    ("not editable filter", "type 原语"),
+    ("error while clicking element checkout", "水合"),
+    ("search email required", "必填字段"),
+    ("login timeout waiting selector", "a11y 树"),
+    ("navigation unknown page products", "页面名拼写"),
 ]
