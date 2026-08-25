@@ -21,6 +21,7 @@ from .compressor import (
     RenderStats,
     est_tokens,
 )
+from .failure_kb import FailureKB, FailureRecord
 from .obs import dom_diff, find_ref
 from .policy import Policy
 
@@ -114,6 +115,7 @@ def run_task(
     goal_marker: str = "order id:",
     goal: str = "",
     accept=None,
+    kb: FailureKB | None = None,
 ) -> EpisodeResult:
     """单任务单次执行。
 
@@ -126,6 +128,9 @@ def run_task(
 
     accept：任务验收函数（browser → bool）。None 时默认订单判定（下单类
     任务语义）；Phase C 任务集按任务注入各自断言。
+
+    kb：失败经验库（Phase D）。经验写入时机自动化——重试后成功记
+    (任务, 报错原文, 重试动作)；MAX_RETRY 用尽记 (任务, 报错原文, 放弃)。
     """
     mem = compressor or NullCompressor(budget_tokens)
     policy.start(goal)
@@ -136,6 +141,7 @@ def run_task(
     success = False
     prev_snapshot = browser.snapshot()
     retries = 0
+    last_error_text = ""
     current_ctx = ""
 
     while not policy.exhausted and step < 60:
@@ -157,6 +163,7 @@ def run_task(
         # ---- 失败恢复状态机：报错 → diff → 重 grounding → 有限重试 ----
         if obs_kind == "error":
             policy.observe_error(obs_text)
+            last_error_text = obs_text
             diff = dom_diff(prev_snapshot, browser.last_snapshot_text)
             if retries < MAX_RETRY:
                 retries += 1
@@ -169,11 +176,23 @@ def run_task(
                     )
                 )
                 continue                 # 不推进计划指针：重新执行同一意图
+            if kb is not None:           # Phase D：giveup 自动归档
+                kb.record(FailureRecord(
+                    task_name, obs_text,
+                    f"MAX_RETRY({MAX_RETRY}) 用尽后放弃；建议人工核对 grounding",
+                ))
             traces.append(StepTrace(step, action, "giveup"))
             break
 
+        retried_after_error = retries > 0 and last_error_text
+        err_for_kb = last_error_text
         retries = 0
+        last_error_text = ""
         policy.advance()
+
+        if kb is not None and retried_after_error:   # Phase D：重试成功自动归档
+            kb.record(FailureRecord(task_name, err_for_kb,
+                                    f"重试同一动作成功: {action}"))
 
         ctx = mem.render()               # 每步渲染的上下文 = 下一步 prompt 的历史部分
         prompt_tokens += est_tokens(ctx)

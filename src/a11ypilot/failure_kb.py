@@ -1,12 +1,23 @@
-"""失败经验库：FTS5/BM25 结构化检索 past-failures。
+"""失败经验库：FTS5/BM25 结构化检索 past-failures + 离线 embedding 对照（Phase D）。
 
 与 mem0 的差异（提案 §4.2）：mem0 是通用记忆层；这里是失败案例专用索引——
-记录 (任务, 报错原文, 解法)，重试前用当前报错做 BM25 检索历史相似失败。
+记录 (任务, 报错原文, 解法)，重试前用当前报错查历史相似失败。
+
+Phase D 升级：
+- HashingEmbedder：char n-gram 哈希向量（纯 stdlib、零下载、确定性）作为本地
+  免费 embedding 默认实现——不选 fastembed 的原因：其 ONNX 模型需首次联网下载，
+  违反「测试离线确定性」硬约束。神经 embedder 可经同一协议（embed(text)->向量）
+  插入，见 try_neural_embedder。
+- search_similar：embedding 余弦相似度通路，与 BM25 并行（两种检索的命中率
+  对比用 compare_methods，同查询集同口径）。
 """
 
 from __future__ import annotations
 
+import hashlib
+import math
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,8 +29,55 @@ class FailureRecord:
     fix_text: str
 
 
+class HashingEmbedder:
+    """char n-gram 哈希向量：维度固定、L2 归一化、无外部依赖。
+
+    确定性来源：md5(ngram) % dim 决定桶位；大小写归一后统计词频。
+    对报错原文这类短文本，字符级 n-gram 对词形变化（detached/detach）
+    有天然模糊匹配能力——这是它在本场景能对标 BM25 的机制基础。
+    """
+
+    def __init__(self, dim: int = 256, ngram: int = 3) -> None:
+        self.dim = dim
+        self.ngram = ngram
+
+    def embed(self, text: str) -> list[float]:
+        vec = [0.0] * self.dim
+        norm = text.lower().strip()
+        for i in range(max(0, len(norm) - self.ngram + 1)):
+            gram = norm[i : i + self.ngram]
+            bucket = int(hashlib.md5(gram.encode()).hexdigest(), 16) % self.dim
+            vec[bucket] += 1.0
+        magnitude = math.sqrt(sum(v * v for v in vec)) or 1.0
+        return [v / magnitude for v in vec]
+
+    @staticmethod
+    def cosine(a: list[float], b: list[float]) -> float:
+        return sum(x * y for x, y in zip(a, b))
+
+
+def try_neural_embedder() -> Callable[[str], list[float]] | None:
+    """可选神经 embedder 插槽：fastembed 已安装则返回其接口，否则 None。
+
+    刻意不做依赖声明（ONNX 模型需联网下载，违反离线红线）；
+    用户本地自行 `uv add fastembed` 后此插槽自动生效。
+    """
+    try:
+        from fastembed import TextEmbedding  # noqa: PLC0415
+
+        model = TextEmbedding("BAAI/bge-small-en-v1.5")
+
+        def _embed(text: str) -> list[float]:
+            return list(next(model.embed([text])))
+
+        return _embed
+    except Exception:
+        return None
+
+
 class FailureKB:
-    def __init__(self, db_path: str | Path = ":memory:") -> None:
+    def __init__(self, db_path: str | Path = ":memory:",
+                 embedder: HashingEmbedder | None = None) -> None:
         self.conn = sqlite3.connect(str(db_path))
         self.fts_available = True
         try:
@@ -34,13 +92,26 @@ class FailureKB:
                 "task TEXT, error_text TEXT, fix_text TEXT)"
             )
         self.conn.commit()
+        self.embedder = embedder or HashingEmbedder()
+        self._vec_cache: dict[int, list[float]] = {}
 
-    def record(self, rec: FailureRecord) -> None:
-        self.conn.execute(
+    def record(self, rec: FailureRecord) -> int:
+        cur = self.conn.execute(
             "INSERT INTO episodes(task, error_text, fix_text) VALUES (?,?,?)",
             (rec.task, rec.error_text, rec.fix_text),
         )
         self.conn.commit()
+        return cur.lastrowid
+
+    def _rows(self) -> list[tuple[int, str, str, str]]:
+        return self.conn.execute(
+            "SELECT rowid, task, error_text, fix_text FROM episodes"
+        ).fetchall()
+
+    def _vector(self, rowid: int, error_text: str) -> list[float]:
+        if rowid not in self._vec_cache:
+            self._vec_cache[rowid] = self.embedder.embed(error_text)
+        return self._vec_cache[rowid]
 
     def search(self, query: str, k: int = 3) -> list[FailureRecord]:
         """BM25 相关性降序（降级模式为 LIKE 过滤，保持接口一致）。"""
@@ -50,11 +121,50 @@ class FailureKB:
                 "FROM episodes WHERE episodes MATCH ? ORDER BY score LIMIT ?",
                 (query, k),
             ).fetchall()
-        else:
-            like = f"%{query[:32]}%"
-            rows = self.conn.execute(
-                "SELECT task, error_text, fix_text FROM episodes "
-                "WHERE error_text LIKE ? OR task LIKE ? LIMIT ?",
-                (like, like, k),
-            ).fetchall()
-        return [FailureRecord(t, e, f) for t, e, f in [r[:3] for r in rows]]
+            return [FailureRecord(t, e2, f2) for t, e2, f2, _s in rows]
+        like = f"%{query[:32]}%"
+        rows = self.conn.execute(
+            "SELECT task, error_text, fix_text FROM episodes "
+            "WHERE error_text LIKE ? OR task LIKE ? LIMIT ?",
+            (like, like, k),
+        ).fetchall()
+        return [FailureRecord(t, e2, f2) for t, e2, f2 in rows]
+
+    def search_similar(self, query: str, k: int = 3) -> list[tuple[FailureRecord, float]]:
+        """embedding 余弦相似度通路（与 BM25 并行的第二检索口径）。"""
+        qvec = self.embedder.embed(query)
+        scored = []
+        for rowid, task, error_text, fix_text in self._rows():
+            sim = self.embedder.cosine(qvec, self._vector(rowid, error_text))
+            scored.append((FailureRecord(task, error_text, fix_text), sim))
+        scored.sort(key=lambda pair: -pair[1])
+        return scored[:k]
+
+    def compare_methods(
+        self, eval_set: list[tuple[str, str]], k: int = 3
+    ) -> dict[str, dict[str, float]]:
+        """同一查询集上对比 BM25 与 embedding 检索的命中率。
+
+        eval_set: [(query, 期望命中的 fix_text 子串)]；
+        返回 {"bm25": {"hit@k": ...}, "embedding": {"hit@k": ...}}。
+        """
+        out: dict[str, dict[str, float]] = {}
+        for name, fn in (
+            ("bm25", lambda q: [r.fix_text for r in self.search(q, k=k)]),
+            ("embedding", lambda q: [r.fix_text for r, _s in self.search_similar(q, k=k)]),
+        ):
+            hits = sum(
+                1 for q, want in eval_set
+                if any(want in fix for fix in fn(q))
+            )
+            out[name] = {"hit@k": hits / len(eval_set) if eval_set else 0.0}
+        return out
+
+
+# 固定评测集（DoD：检索质量对比小表的数据源；确定性可复现）
+EVAL_SET: list[tuple[str, str]] = [
+    ("element detached clicking add to cart", "重新 grounding"),
+    ("form invalid email required", "必填字段"),
+    ("timeout waiting selector", "a11y 树 ref"),
+    ("unknown page navigation", "站点图核对"),
+]

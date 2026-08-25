@@ -118,6 +118,39 @@ def demo() -> None:
     verdict = MockWebJudge().judge(prompt)
     color = "green" if verdict.startswith("YES") else "yellow"
     console.print(f"[{color}]判定: {verdict}[/{color}]")
+
+    console.rule("[bold]6. ★ 失败经验库：自动归档 + BM25/embedding 双检索[/bold]")
+    from .failure_kb import EVAL_SET, FailureKB, FailureRecord
+
+    kb = FailureKB()
+    for rec in (
+        FailureRecord("history", "ERROR: element detached while clicking 'Add to cart'",
+                      "等待页面水合后重新 grounding 同一元素"),
+        FailureRecord("history", "ERROR: form invalid: email required",
+                      "回填表单必填字段再提交"),
+        FailureRecord("history", "ERROR: timeout waiting for selector",
+                      "改用 a11y 树 ref 而非 CSS 选择器"),
+        FailureRecord("history", "ERROR: unknown page", "核对站点图核对页面名"),
+    ):
+        kb.record(rec)
+    res6 = run_task(FakeBrowser(BrowserState(fail_once={"Add to cart"})),
+                    ScriptedPolicy(["goto:search", "click:Wireless Mouse M100",
+                                    "click:Add to cart", "click:View cart",
+                                    "done"]),
+                    "kb-demo", BUDGET_TOKENS,
+                    HistoryCompressor(BUDGET_TOKENS),
+                    kb=kb)
+    hits = kb.search("element detached clicking")
+    top_fix = hits[0].fix_text if hits else "(无命中)"
+    console.print(f"库内经验 {len(kb._rows())} 条（含本次重试成功自动归档）；"
+                  f"相似失败检索 top-1 fix: [italic]{top_fix}[/italic]")
+    cmp_table = Table(show_lines=False)
+    for col in ("检索通路", f"hit@3（{len(EVAL_SET)} 查询）"):
+        cmp_table.add_column(col)
+    for name, metrics in kb.compare_methods(EVAL_SET).items():
+        cmp_table.add_row(name, f"{metrics['hit@k']:.0%}")
+    console.print(cmp_table)
+
     console.print("\n[green]demo 完成（全程离线，EXIT 0 即通过）[/green]")
 
 
