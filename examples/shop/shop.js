@@ -51,8 +51,9 @@ function initCartPage() {
 function renderCartList() {
   const items = getCart();
   const anchor = document.querySelector("[data-anchor]");
-  /* FakeBrowser 对齐：cart 页 "n items [a, b]" */
-  const text = "CART: " + items.length + " items [" + items.join(", ") + "]";
+  /* FakeBrowser 对齐：cart 页 "n items [a, b]"，空车为 "[empty]"（join 兜底） */
+  const text = "CART: " + items.length + " items ["
+    + (items.length ? items.join(", ") : "empty") + "]";
   if (anchor) {
     anchor.dataset.anchor = text;
     anchor.textContent = "Your cart: " + items.length + " item(s)";
@@ -127,18 +128,12 @@ function initLoginPage() {
   });
 }
 
-/* filter 页：Apply filters 记录 max price 并停留本页（对齐 Fake 简化语义）*/
+/* filter 页：Apply filters 记录 max price 并停留本页（对齐 Fake 简化语义：
+ * Fake 轨该动作后快照逐字不变，故真轨也不渲染额外状态文本）*/
 function initFilterPage() {
-  const render = () => {
-    const v = sessionStorage.getItem("filter_max_price");
-    document.getElementById("filter-status").textContent =
-      v ? "filtered by max price: " + v : "no filter applied";
-  };
-  render();
   document.getElementById("apply-filters").addEventListener("click", () => {
     const v = document.getElementById("max-price").value;
     sessionStorage.setItem("filter_max_price", v);
-    render();
   });
 }
 
@@ -150,9 +145,11 @@ function initWishlistPage() {
       items.length ? items.join(", ") : "empty wishlist";
   }
   function renderCartAnchor() {
-    /* 与 FakeBrowser._render wishlist 分支逐字对齐："n items [a, b]" */
+    /* 与 FakeBrowser._render wishlist 分支逐字对齐："n items [a, b]"，
+     * 空车为 "[empty]"（fake_browser.py 的 `or 'empty'` 兜底）*/
     const cart = getCart();
-    const text = "CART: " + cart.length + " items [" + cart.join(", ") + "]";
+    const text = "CART: " + cart.length + " items ["
+      + (cart.length ? cart.join(", ") : "empty") + "]";
     const anchor = document.querySelector("[data-anchor]");
     if (anchor) {
       anchor.dataset.anchor = text;
@@ -213,7 +210,6 @@ function initReviewPage() {
     try { reviews = JSON.parse(sessionStorage.getItem("reviews") || "[]"); } catch (e) {}
     reviews.push(comment);
     sessionStorage.setItem("reviews", JSON.stringify(reviews));
-    err.hidden = false;
-    err.textContent = "review submitted, thank you";
+    /* 成功后不渲染确认文本：Fake 轨 Submit review 成功后快照逐字不变（双轨对齐） */
   });
 }
