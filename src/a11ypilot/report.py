@@ -46,6 +46,10 @@ def _fmt_ci(ci: tuple[float, float] | None) -> str:
     return f"[{ci[0]:.2f}, {ci[1]:.2f}]"
 
 
+def _fmt_llm_calls(v: float | None) -> str:
+    return "—" if v is None else f"{v:.1f}"
+
+
 def build_html_report(report: SuiteReport, title: str = "A11yPilot 三方对比报告") -> str:
     """SuiteReport → 完整 HTML 文档字符串。"""
     e = _html.escape
@@ -63,7 +67,8 @@ def build_html_report(report: SuiteReport, title: str = "A11yPilot 三方对比�
             f'<td class="num">{r.avg_prompt_tokens:,}</td>'
             f'<td class="num">{r.overflow_rate:.0%}</td>'
             f'<td class="num">{_fmt_ci(r.overflow_ci)}</td>'
-            f'<td class="num">{r.avg_anchors_lost:.1f}</td></tr>'
+            f'<td class="num">{r.avg_anchors_lost:.1f}</td>'
+            f'<td class="num">{_fmt_llm_calls(r.avg_llm_calls)}</td></tr>'
         )
 
     # 分任务热力图：行=任务，列=臂；单元格=成功/失败 + 溢出标记
@@ -139,7 +144,7 @@ def build_html_report(report: SuiteReport, title: str = "A11yPilot 三方对比�
 <h2>主表（臂级汇总）</h2>
 <table>
 <tr><th>配置臂</th><th>成功率</th><th>95% CI</th><th>平均步数</th>
-<th>prompt tok</th><th>溢出率</th><th>95% CI</th><th>锚点丢失</th></tr>
+<th>prompt tok</th><th>溢出率</th><th>95% CI</th><th>锚点丢失</th><th>avg LLM 调用</th></tr>
 {''.join(rows)}
 </table>
 
@@ -157,6 +162,8 @@ def build_html_report(report: SuiteReport, title: str = "A11yPilot 三方对比�
 · 溢出率 = rendered_tokens &gt; 预算 或 截断标志置位的任务占比（提案 §4.4）。<br>
 · 锚点丢失 = 原始历史出现过、渲染结果中消失的 URL:/CART:/FORM:/ERROR: 行数。<br>
 · token 口径为 chars//4 代理，非真实 tokenizer 计数。<br>
+· avg LLM 调用 = 每回合策略层模型调用次数均值：脚本/门控策略恒为 0；
+  naive-LLM 臂比 a11ypilot 臂多付的摘要调用由此列可审计（对照公平性）。<br>
 · 当前策略层为脚本/门控确定性策略：同配置各重复结果一致 ⇒ CI 宽度退化为 0，
   属预期现象；真模型方差数据待 LLMPolicy 接入免费端点后补充。<br>
 · 真实模型调用仅走 NVIDIA 托管 Nemotron 免费端点（成本纪律见 README）。

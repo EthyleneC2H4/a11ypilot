@@ -64,6 +64,25 @@ class ArmReport:
     avg_anchors_lost: float
     success_ci: tuple[float, float] | None = None    # bootstrap 95% CI（percentile）
     overflow_ci: tuple[float, float] | None = None
+    avg_llm_calls: float | None = None   # A2 审计口径：每回合策略层模型调用均值；None=未采集
+
+
+def _arm_report(arm: str, episodes: list[EpisodeResult],
+                success_ci: tuple[float, float] | None = None,
+                overflow_ci: tuple[float, float] | None = None) -> ArmReport:
+    """episodes → 臂级汇总（A2：llm_calls 一并聚合，四条评测通路共用）。"""
+    n = len(episodes)
+    return ArmReport(
+        arm=arm,
+        success_rate=sum(e.success for e in episodes) / n,
+        avg_steps=sum(e.steps for e in episodes) / n,
+        avg_prompt_tokens=int(sum(e.prompt_tokens for e in episodes) / n),
+        overflow_rate=sum(e.overflow for e in episodes) / n,
+        avg_anchors_lost=sum(e.anchors_lost for e in episodes) / n,
+        success_ci=success_ci,
+        overflow_ci=overflow_ci,
+        avg_llm_calls=sum(e.llm_calls for e in episodes) / n if n else None,
+    )
 
 
 def run_episode(arm: str, plan: list[str], budget: int = BUDGET_TOKENS) -> EpisodeResult:
@@ -91,17 +110,7 @@ def evaluate(repeats: int = 3, budget: int = BUDGET_TOKENS) -> list[ArmReport]:
                          task_name="long-checkout-15",
                          budget_tokens=budget, compressor=factory())
             )
-        n = len(episodes)
-        reports.append(
-            ArmReport(
-                arm=arm,
-                success_rate=sum(e.success for e in episodes) / n,
-                avg_steps=sum(e.steps for e in episodes) / n,
-                avg_prompt_tokens=int(sum(e.prompt_tokens for e in episodes) / n),
-                overflow_rate=sum(e.overflow for e in episodes) / n,
-                avg_anchors_lost=sum(e.anchors_lost for e in episodes) / n,
-            )
-        )
+        reports.append(_arm_report(arm, episodes))
     return reports
 
 
@@ -120,6 +129,7 @@ class EpisodeRecord:
     prompt_tokens: int
     overflow: bool
     anchors_lost: int
+    llm_calls: int = 0             # A2：策略层模型调用数（套件级审计透出用）
     traces_summary: str = ""       # 失败案例附录用：末几步动作摘要
 
 
@@ -180,7 +190,8 @@ def run_suite(
                         task=t.name, arm=arm, category=t.category,
                         success=res.success, steps=res.steps,
                         prompt_tokens=res.prompt_tokens, overflow=res.overflow,
-                        anchors_lost=res.anchors_lost, traces_summary=tail,
+                        anchors_lost=res.anchors_lost, llm_calls=res.llm_calls,
+                        traces_summary=tail,
                     )
                 )
 
@@ -200,6 +211,7 @@ def run_suite(
                 avg_anchors_lost=sum(r.anchors_lost for r in recs) / n,
                 success_ci=bootstrap_ci(succ_vals, seed=seed + hash(arm) % 1000),
                 overflow_ci=bootstrap_ci(ovf_vals, seed=seed + 500 + hash(arm) % 1000),
+                avg_llm_calls=sum(r.llm_calls for r in recs) / n if n else None,
             )
         )
     return SuiteReport(
@@ -252,17 +264,7 @@ def evaluate_divergence(repeats: int = 3, budget: int = DIVERGENCE_BUDGET) -> li
     reports = []
     for arm in ARMS:
         episodes = [run_divergence_episode(arm, budget) for _ in range(repeats)]
-        n = len(episodes)
-        reports.append(
-            ArmReport(
-                arm=arm,
-                success_rate=sum(e.success for e in episodes) / n,
-                avg_steps=sum(e.steps for e in episodes) / n,
-                avg_prompt_tokens=int(sum(e.prompt_tokens for e in episodes) / n),
-                overflow_rate=sum(e.overflow for e in episodes) / n,
-                avg_anchors_lost=sum(e.anchors_lost for e in episodes) / n,
-            )
-        )
+        reports.append(_arm_report(arm, episodes))
     return reports
 
 
@@ -285,15 +287,5 @@ def evaluate_llm(provider, repeats: int = 1, budget: int = BUDGET_TOKENS) -> lis
                          budget_tokens=budget, compressor=make_arm(arm, budget)(),
                          goal=goal)
             )
-        n = len(episodes)
-        reports.append(
-            ArmReport(
-                arm=arm,
-                success_rate=sum(e.success for e in episodes) / n,
-                avg_steps=sum(e.steps for e in episodes) / n,
-                avg_prompt_tokens=int(sum(e.prompt_tokens for e in episodes) / n),
-                overflow_rate=sum(e.overflow for e in episodes) / n,
-                avg_anchors_lost=sum(e.anchors_lost for e in episodes) / n,
-            )
-        )
+        reports.append(_arm_report(arm, episodes))
     return reports

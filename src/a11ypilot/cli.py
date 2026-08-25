@@ -167,14 +167,16 @@ def report(
     console.print(f"运行套件评测：25 任务 × 3 臂 × {repeats} 重复 …")
     sr = run_suite(repeats=repeats, budget=budget, seed=DEFAULT_SEED)
     table = Table(show_lines=False)
-    for col in ("配置臂", "成功率", "95% CI", "prompt tok", "溢出率", "锚点丢失"):
+    for col in ("配置臂", "成功率", "95% CI", "prompt tok", "溢出率", "锚点丢失",
+                "LLM调用"):
         table.add_column(col)
     for r in sr.arms:
         ci = (f"[{r.success_ci[0]:.2f}, {r.success_ci[1]:.2f}]"
               if r.success_ci else "—")
+        llm_col = "—" if r.avg_llm_calls is None else f"{r.avg_llm_calls:.1f}"
         table.add_row(
             r.arm, f"{r.success_rate:.0%}", ci, f"{r.avg_prompt_tokens:,}",
-            f"{r.overflow_rate:.0%}", f"{r.avg_anchors_lost:.1f}",
+            f"{r.overflow_rate:.0%}", f"{r.avg_anchors_lost:.1f}", llm_col,
         )
     console.print(table)
     html_text = build_html_report(sr)

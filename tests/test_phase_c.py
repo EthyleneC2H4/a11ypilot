@@ -96,6 +96,17 @@ def test_canonical_evaluate_numbers_unchanged():
             < reports["no-compress"].avg_prompt_tokens)
 
 
+def test_suite_report_carries_avg_llm_calls():
+    """A2（ROADMAP §8.3）：套件级 llm_calls 审计口径透出。
+
+    ScriptedPolicy 不调模型 ⇒ 恒 0；管道先通，LLM 策略接入后 naive-LLM 臂
+    多付的摘要调用次数由此列可审计（对照公平性，AGENTS.md #1）。
+    """
+    sr = run_suite(repeats=1, seed=DEFAULT_SEED)
+    assert all(rec.llm_calls == 0 for rec in sr.records)
+    assert all(r.avg_llm_calls == 0.0 for r in sr.arms)
+
+
 # ---- HTML 报告 ----
 
 def test_html_report_contains_required_sections(tmp_path):

@@ -185,3 +185,6 @@ def test_evaluate_llm_plumbing_with_fake_provider():
     reports = evaluate_llm(provider, repeats=1)
     assert {r.arm for r in reports} == set(ARMS)
     assert all(r.success_rate == 0.0 for r in reports)   # fail 原语诚实终止
+    # A2：LLM 策略的调用次数透出到臂级（每回合至少一次询问 ⇒ >0）
+    assert all(r.avg_llm_calls is not None and r.avg_llm_calls > 0
+               for r in reports)
