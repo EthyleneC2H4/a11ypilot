@@ -99,3 +99,121 @@ function initConfirmPage() {
   document.getElementById("order-line").textContent =
     oid ? "order id: " + oid : "no order yet";
 }
+
+/* ---- Phase C 扩展页（B1：与 FakeBrowser 站点图语义逐字对齐，只增不改）---- */
+
+function getWishlist() {
+  try { return JSON.parse(sessionStorage.getItem("wishlist") || "[]"); } catch (e) { return []; }
+}
+
+function setWishlist(items) {
+  sessionStorage.setItem("wishlist", JSON.stringify(items));
+}
+
+/* login 页：Sign in 校验非空后写 logged_in 并回 home（对齐 Fake.click 分支）*/
+function initLoginPage() {
+  document.getElementById("sign-in").addEventListener("click", () => {
+    const err = document.getElementById("form-error");
+    const email = document.getElementById("email").value;
+    const password = document.getElementById("password").value;
+    if (!email || !password) {
+      err.hidden = false;
+      err.textContent = "ERROR: form invalid: email and password required";
+      return;
+    }
+    err.hidden = true;
+    sessionStorage.setItem("logged_in", "1");
+    location.href = "home.html";
+  });
+}
+
+/* filter 页：Apply filters 记录 max price 并停留本页（对齐 Fake 简化语义）*/
+function initFilterPage() {
+  const render = () => {
+    const v = sessionStorage.getItem("filter_max_price");
+    document.getElementById("filter-status").textContent =
+      v ? "filtered by max price: " + v : "no filter applied";
+  };
+  render();
+  document.getElementById("apply-filters").addEventListener("click", () => {
+    const v = document.getElementById("max-price").value;
+    sessionStorage.setItem("filter_max_price", v);
+    render();
+  });
+}
+
+/* wishlist 页：CART 锚点随购物车更新；Save item / Move all to cart 对齐 Fake 分支 */
+function initWishlistPage() {
+  function renderWishlist() {
+    const items = getWishlist();
+    document.getElementById("wishlist-line").textContent =
+      items.length ? items.join(", ") : "empty wishlist";
+  }
+  function renderCartAnchor() {
+    /* 与 FakeBrowser._render wishlist 分支逐字对齐："n items [a, b]" */
+    const cart = getCart();
+    const text = "CART: " + cart.length + " items [" + cart.join(", ") + "]";
+    const anchor = document.querySelector("[data-anchor]");
+    if (anchor) {
+      anchor.dataset.anchor = text;
+      anchor.textContent = "Your cart: " + cart.length + " item(s)";
+    }
+  }
+  renderWishlist();
+  renderCartAnchor();
+  document.getElementById("save-item").addEventListener("click", () => {
+    const err = document.getElementById("wishlist-error");
+    const name = document.getElementById("item-name").value;
+    if (!name) {
+      err.hidden = false;
+      err.textContent = "ERROR: form invalid: item name required";
+      return;
+    }
+    err.hidden = true;
+    const items = getWishlist();
+    items.push(name);
+    setWishlist(items);
+    renderWishlist();
+  });
+  document.getElementById("move-all-to-cart").addEventListener("click", () => {
+    const err = document.getElementById("wishlist-error");
+    const items = getWishlist();
+    if (!items.length) {
+      err.hidden = false;
+      err.textContent = "ERROR: wishlist empty";
+      return;
+    }
+    err.hidden = true;
+    setCart(getCart().concat(items));
+    setWishlist([]);
+    renderWishlist();
+    renderCartAnchor();
+  });
+}
+
+/* orders 页：读最近订单号展示（LAST_ORDER_LINE 对齐）*/
+function initOrdersPage() {
+  const oid = sessionStorage.getItem("order_id");
+  document.getElementById("orders-line").textContent =
+    oid ? "last order: " + oid : "no orders yet";
+}
+
+/* review 页：comment 必填校验（对齐 Fake Submit review 分支）*/
+function initReviewPage() {
+  document.getElementById("submit-review").addEventListener("click", () => {
+    const err = document.getElementById("review-error");
+    const comment = document.getElementById("comment").value;
+    if (!comment) {
+      err.hidden = false;
+      err.textContent = "ERROR: form invalid: comment required";
+      return;
+    }
+    err.hidden = true;
+    let reviews = [];
+    try { reviews = JSON.parse(sessionStorage.getItem("reviews") || "[]"); } catch (e) {}
+    reviews.push(comment);
+    sessionStorage.setItem("reviews", JSON.stringify(reviews));
+    err.hidden = false;
+    err.textContent = "review submitted, thank you";
+  });
+}

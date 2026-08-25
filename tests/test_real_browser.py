@@ -27,9 +27,22 @@ pytestmark = [
 @pytest.fixture()
 def real_browser():
     with pw.sync_playwright() as p:
-        b = PlaywrightBrowser(sync_playwright=p)
+        try:
+            b = PlaywrightBrowser(sync_playwright=p)
+        except Exception as exc:     # B2：chromium 二进制缺失/损坏 → SKIP 而非 ERROR
+            pytest.skip(f"chromium 不可用（uv run playwright install chromium）: {exc}")
         yield b
         b.close()
+
+
+def _launch_or_skip():
+    """独立启动浏览器的测试共用：环境不可用一律 skip（B2 降级语义）。"""
+    mgr = pw.sync_playwright().start()
+    try:
+        return PlaywrightBrowser(sync_playwright=mgr), mgr
+    except Exception as exc:
+        mgr.stop()
+        pytest.skip(f"chromium 不可用（uv run playwright install chromium）: {exc}")
 
 
 def test_conforms_to_browser_protocol(real_browser):
@@ -64,20 +77,42 @@ def test_fifteen_step_checkout_passes_on_real_browser(real_browser):
 
 
 def test_fail_once_injection_matches_fake_semantics():
-    with pw.sync_playwright() as p:
-        b = PlaywrightBrowser(fail_once={"Add to cart"}, sync_playwright=p)
-        try:
-            b.goto("search")
-            ref = find_ref(b.snapshot(), "Wireless Mouse M100")
-            kind, _ = b.click(ref)
-            assert kind == "snapshot"
-            add_ref = find_ref(b.last_snapshot_text, "Add to cart")
-            kind1, text1 = b.click(add_ref)
-            assert kind1 == "error" and "detached while clicking" in text1
-            kind2, _ = b.click(add_ref)
-            assert kind2 == "snapshot"
-        finally:
-            b.close()
+    b, mgr = _launch_or_skip()
+    b.fail_once = {"Add to cart"}
+    try:
+        b.goto("search")
+        ref = find_ref(b.snapshot(), "Wireless Mouse M100")
+        kind, _ = b.click(ref)
+        assert kind == "snapshot"
+        add_ref = find_ref(b.last_snapshot_text, "Add to cart")
+        kind1, text1 = b.click(add_ref)
+        assert kind1 == "error" and "detached while clicking" in text1
+        kind2, _ = b.click(add_ref)
+        assert kind2 == "snapshot"
+    finally:
+        b.close()
+        mgr.stop()
+
+
+def test_extension_page_login_flow(real_browser):
+    """B1 抽检：扩展页真浏览器可达且语义与 FakeBrowser 对齐（login 流代表）。
+
+    元素表对齐 fake_browser.PAGES["login"]；Sign in 成功后回 home（Fake 同语义：
+    logged_in 置位 + page=home）。扩展页全集见 examples/shop/（B1 补齐的 6 页）。
+    """
+    kind, _ = real_browser.goto("login")
+    assert kind == "snapshot"
+    email_ref = find_ref(real_browser.last_snapshot_text, "email")
+    kind, _ = real_browser.type_text(email_ref, "buyer@example.com")
+    assert kind == "snapshot"
+    pw_ref = find_ref(real_browser.last_snapshot_text, "password")
+    real_browser.type_text(pw_ref, "hunter2")
+    sign_ref = find_ref(real_browser.last_snapshot_text, "Sign in")
+    kind, text = real_browser.click(sign_ref)
+    assert kind == "snapshot", text
+    # 快照首行为 URL 锚点行（其后是 aria YAML 树）——登录成功回 home 与 Fake 同语义
+    assert real_browser.last_snapshot_text.splitlines()[0].endswith("/home.html")
+    assert "Welcome to ShopLocal" in real_browser.last_snapshot_text
 
 
 def test_unknown_page_yields_error(real_browser):

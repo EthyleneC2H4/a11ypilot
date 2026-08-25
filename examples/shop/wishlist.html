@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Wishlist - ShopLocal</title><script src="shop.js"></script></head>
+<body onload="initWishlistPage()">
+  <main>
+    <h1>Your wishlist</h1>
+    <p data-anchor="CART: 0 items []">Your cart: 0 item(s)</p>
+    <form onsubmit="return false">
+      <input type="text" aria-label="item name" id="item-name" />
+      <button type="button" id="save-item">Save item</button>
+    </form>
+    <p id="wishlist-line">empty wishlist</p>
+    <button type="button" id="move-all-to-cart">Move all to cart</button>
+    <p id="wishlist-error" hidden></p>
+  </main>
+</body>
+</html>
