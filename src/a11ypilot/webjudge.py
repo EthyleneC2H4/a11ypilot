@@ -52,10 +52,31 @@ class MockWebJudge:
 
 
 class RealWebJudge:
-    """真模型裁判（未接入）。实现指引见模块 docstring；禁止付费 API。"""
+    """真模型裁判（Phase B 接入）：免费端点 + 判定解析 + UNCLEAR 处理规则。
 
-    def __init__(self) -> None:
-        raise NotImplementedError(
-            "W2 接入：OpenAI-compatible 免费节点（base_url="
-            "https://integrate.api.nvidia.com/v1），key 经环境变量注入"
-        )
+    UNCLEAR 规则（诚实口径）：严格成功率口径下 UNCLEAR ≠ 成功，但单独计数
+    unclear——与 YES/NO 并列报告，避免把证据不足硬算成失败。
+    """
+
+    def __init__(self, provider) -> None:
+        self.provider = provider
+        self.llm_calls = 0
+
+    def judge(self, prompt: str) -> str:
+        self.llm_calls += 1
+        try:
+            raw = self.provider.complete(JUDGE_SYSTEM, prompt, temperature=0.0,
+                                         max_tokens=64)
+        except Exception as exc:
+            return f"UNCLEAR — judge endpoint error: {exc}"
+        return self.parse_verdict(raw)
+
+    @staticmethod
+    def parse_verdict(raw: str) -> str:
+        """从补全中提取判定；找不到合法判定词 → UNCLEAR（不猜测）。"""
+        head = raw.strip().upper()
+        for verdict in ("YES", "NO", "UNCLEAR"):
+            if head.startswith(verdict):
+                reason = raw.strip()[len(verdict):].lstrip(" ——-—:：")
+                return f"{verdict} — {reason[:120]}" if reason else verdict
+        return f"UNCLEAR — 无法解析判定: {raw.strip()[:80]}"

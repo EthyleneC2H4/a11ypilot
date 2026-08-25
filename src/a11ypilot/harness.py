@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from .compressor import HistoryCompressor, NaiveSummarizer, NullCompressor
 from .fake_browser import BrowserState, FakeBrowser
 from .loop import EpisodeResult, ScriptedPolicy, run_task
+from .policy import AnchorGatePolicy, LLMPolicy
 
 BUDGET_TOKENS = 450   # 刻意收紧的上下文预算，让 15 步任务区分三臂（真实窗口同理放大）
 
@@ -85,6 +86,97 @@ def evaluate(repeats: int = 3, budget: int = BUDGET_TOKENS) -> list[ArmReport]:
                     run_task(browser, policy, task_name=_plan_name,
                              budget_tokens=budget, compressor=factory())
                 )
+        n = len(episodes)
+        reports.append(
+            ArmReport(
+                arm=arm,
+                success_rate=sum(e.success for e in episodes) / n,
+                avg_steps=sum(e.steps for e in episodes) / n,
+                avg_prompt_tokens=int(sum(e.prompt_tokens for e in episodes) / n),
+                overflow_rate=sum(e.overflow for e in episodes) / n,
+                avg_anchors_lost=sum(e.anchors_lost for e in episodes) / n,
+            )
+        )
+    return reports
+
+
+# ---- Phase B：上下文读取策略下的三方分化（离线确定性）----
+
+DIVERGENCE_PLAN = [
+    "goto:search",
+    "click:Wireless Mouse M100",
+    "click:Add to cart",           # fail_once 注入 → 状态机重试
+    "goto:promo",                  # 填充段：把含 CART 锚点的快照推出 naive 尾部窗口，
+    "click:Back to search",        # 同时抬高 gate 前 raw 总量使 naive 预算内必然触发摘要
+    "goto:home",
+    "click:Search products",
+    "@ANCHOR_GATE",                # 决策依赖 "CART: 1" 是否仍在渲染上下文中
+    "goto:cart",
+    "click:Checkout",
+    "type:email|buyer@example.com",
+    "click:Place order",
+    "done",
+]
+REQUIRED_CART_ANCHOR = "CART: 1"
+# 分化实验预算（校准窗口 [230, 415]，依据见 test_phase_b_divergence 注释）：
+# 须满足 gate 前 naive raw(~330t) > 0.8*budget 触发摘要，且 ours 全程
+# rendered(峰值 ~225t) <= budget 不溢出——两端约束的交集。
+DIVERGENCE_BUDGET = 400
+
+
+def run_divergence_episode(arm: str, budget: int = DIVERGENCE_BUDGET) -> EpisodeResult:
+    """同一上下文读取型策略（AnchorGatePolicy）跑单臂一回合。
+
+    机制：naive 臂在 gate 检查点已把 "CART: 1" 摘要蒸发 → 策略诚实放弃；
+    a11ypilot 臂锚点白名单保住锚点；no-compress 臂逐字保留（但溢出）。
+    """
+    state = BrowserState(fail_once={"Add to cart"})
+    browser = FakeBrowser(state)
+    policy = AnchorGatePolicy(DIVERGENCE_PLAN, REQUIRED_CART_ANCHOR)
+    return run_task(browser, policy, task_name=f"divergence-{arm}",
+                    budget_tokens=budget,
+                    compressor=make_arm(arm, budget)(),
+                    goal="购买一只 Wireless Mouse M100 并确认进入购物车")
+
+
+def evaluate_divergence(repeats: int = 3, budget: int = DIVERGENCE_BUDGET) -> list[ArmReport]:
+    """分化实验：三臂同策略，成功率由压缩质量决定。"""
+    reports = []
+    for arm in ARMS:
+        episodes = [run_divergence_episode(arm, budget) for _ in range(repeats)]
+        n = len(episodes)
+        reports.append(
+            ArmReport(
+                arm=arm,
+                success_rate=sum(e.success for e in episodes) / n,
+                avg_steps=sum(e.steps for e in episodes) / n,
+                avg_prompt_tokens=int(sum(e.prompt_tokens for e in episodes) / n),
+                overflow_rate=sum(e.overflow for e in episodes) / n,
+                avg_anchors_lost=sum(e.anchors_lost for e in episodes) / n,
+            )
+        )
+    return reports
+
+
+def evaluate_llm(provider, repeats: int = 1, budget: int = BUDGET_TOKENS) -> list[ArmReport]:
+    """LLMPolicy 三臂对比（Phase B 真模型通路；免费端点限流请控制 repeats）。
+
+    对照公平性：三臂共享同一 provider 实例（同模型同参数）；naive 臂如需
+    LLM 摘要版用 make_naive_llm_arm 注入 summarize_fn——摘要调用次数单独埋点。
+    """
+    reports = []
+    goal = "在 ShopLocal 购买 Wireless Mouse M100 并完成下单"
+    for arm in ARMS:
+        episodes: list[EpisodeResult] = []
+        for _ in range(repeats):
+            state = BrowserState(fail_once={"Add to cart"})
+            browser = FakeBrowser(state)
+            policy = LLMPolicy(provider)
+            episodes.append(
+                run_task(browser, policy, task_name=f"llm-{arm}",
+                         budget_tokens=budget, compressor=make_arm(arm, budget)(),
+                         goal=goal)
+            )
         n = len(episodes)
         reports.append(
             ArmReport(

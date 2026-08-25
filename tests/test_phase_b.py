@@ -1,0 +1,187 @@
+"""Phase B：Policy 协议统一 / LLMPolicy 管线 / 分化实验 / RealWebJudge。
+
+分化实验校准依据（DIVERGENCE_BUDGET=400 的两端约束）：
+- gate 决策时 naive raw≈329t > 0.8*400=320 ⇒ 必然触发摘要，"CART: 1" 被推出
+  keep_last=2 尾部窗口 ⇒ gate 失败；
+- ours 全程 rendered 峰值≈328t ≤ 400 ⇒ 不溢出（锚点区随状态增长是已知租金）；
+- no-compress 全程逐字 ⇒ gate 通过但溢出。
+任何一侧改动站点图/计划/预算都可能破坏窗口——先跑本文件。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from a11ypilot.compressor import HistoryCompressor, NaiveLLMSummarizer
+from a11ypilot.fake_browser import BrowserState, FakeBrowser
+from a11ypilot.harness import (
+    ARMS,
+    DIVERGENCE_BUDGET,
+    evaluate_divergence,
+    evaluate_llm,
+    run_divergence_episode,
+)
+from a11ypilot.loop import run_task
+from a11ypilot.policy import LLMPolicy
+from a11ypilot.provider import FakeProvider, OpenAICompatProvider, ProviderError
+from a11ypilot.webjudge import RealWebJudge
+
+
+def _run(policy, plan, budget=450, compressor=None):
+    return run_task(
+        FakeBrowser(BrowserState()), policy, "phase-b", budget,
+        compressor if compressor is not None else HistoryCompressor(budget),
+        goal="下单无线鼠标",
+    )
+
+
+# ---- Policy 协议与 LLMPolicy ----
+
+def test_llm_policy_drives_task_via_fake_provider():
+    """FakeProvider 回放五原语 JSON → LLMPolicy 完整驱动任务（离线管线证明）。"""
+    replies = [
+        '{"action": "goto", "arg": "search"}',
+        '{"action": "click", "arg": "Wireless Mouse M100"}',
+        '{"action": "click", "arg": "Add to cart"}',
+        '{"action": "click", "arg": "View cart"}',
+        '{"action": "click", "arg": "Checkout"}',
+        '{"action": "type", "arg": "email", "text": "buyer@example.com"}',
+        '{"action": "click", "arg": "Place order"}',
+        '{"action": "done"}',
+    ]
+    policy = LLMPolicy(FakeProvider(replies=replies))
+    res = _run(policy, None)
+    assert res.success is True
+    assert res.llm_calls == len(replies)
+    assert policy.exhausted
+
+
+def test_llm_policy_unparsable_output_recovers_via_state_machine():
+    """第一次输出垃圾 → unparsable error → 重试状态机 → 第二次给出合法动作。"""
+    provider = FakeProvider(replies=[
+        "我觉得应该先看看页面……(非 JSON)",
+        '{"action": "goto", "arg": "search"}',
+        '{"action": "done"}',
+    ])
+    res = _run(LLMPolicy(provider), None)
+    assert any(t.obs_kind == "error" for t in res.traces)
+    assert "unparsable" in res.raw_history               # 报错观察进入历史
+    assert any(t.obs_kind == "snapshot" for t in res.traces)   # 恢复动作成功执行
+    assert len(provider.seen) == 3                       # 报错反馈后重新询问
+
+
+def test_llm_policy_parse_all_verbs():
+    parse = LLMPolicy._parse
+    assert parse('{"action":"goto","arg":"home"}') == "goto:home"
+    assert parse('{"action":"click","arg":"Go"}') == "click:Go"
+    assert parse('{"action":"type","arg":"email","text":"a@b.c"}') == "type:email|a@b.c"
+    assert parse('{"action":"extract","arg":"order id"}') == "extract:order id"
+    assert parse('{"action":"done"}') == "done"
+    assert parse('{"action":"fail"}') == "fail"
+    assert parse('{"action":"teleport","arg":"moon"}') == "teleport:moon"
+
+
+def test_llm_policy_provider_failure_degrades_to_fail_primitive():
+    class BoomProvider:
+        def complete(self, *a, **k):
+            raise RuntimeError("endpoint down")
+
+    res = _run(LLMPolicy(BoomProvider()), None)
+    assert res.success is False
+    assert res.traces[-1].obs_kind == "terminal"         # fail 原语诚实终止
+
+
+# ---- 分化实验（Phase B 离线核心证据）----
+
+def test_divergence_three_arm_success_split():
+    """同一上下文读取策略下：压缩质量决定成功率（离线确定性）。"""
+    reports = {r.arm: r for r in evaluate_divergence(repeats=2)}
+    naive, ours = reports["naive-summarize"], reports["a11ypilot"]
+    no_comp = reports["no-compress"]
+    assert naive.success_rate == 0.0            # CART 锚点被摘要蒸发 → gate 失败
+    assert ours.success_rate == 1.0             # 锚点白名单保住关键状态
+    assert no_comp.success_rate == 1.0          # 逐字历史不丢信息（但溢出）
+    assert ours.avg_anchors_lost == 0 and naive.avg_anchors_lost > 0
+    assert no_comp.overflow_rate == 1.0
+    assert ours.overflow_rate == 0.0 and naive.overflow_rate == 0.0
+    assert set(reports) == set(ARMS)
+
+
+def test_divergence_is_deterministic():
+    r1 = run_divergence_episode("naive-summarize")
+    r2 = run_divergence_episode("naive-summarize")
+    assert r1.success == r2.success and r1.steps == r2.steps
+    assert r1.final_context == r2.final_context
+
+
+def test_divergence_budget_calibration_window():
+    """预算窗口哨兵：ours 渲染峰值必须留有余量，破坏校准的改动在此显式失败。"""
+    res = run_divergence_episode("a11ypilot")
+    assert res.overflow is False
+    assert DIVERGENCE_BUDGET >= 360             # 当前峰值 ~328t；窗口见模块 docstring
+
+
+# ---- NaiveLLMSummarizer / RealWebJudge / provider ----
+
+def test_naive_llm_summarizer_calls_fn_and_falls_back():
+    calls = []
+
+    def fn(raw):
+        calls.append(raw)
+        return "用户搜索了鼠标并加入购物车"
+
+    n = NaiveLLMSummarizer(budget_tokens=60, keep_last=1, summarize_fn=fn)
+    for i in range(4):
+        n.ingest(i + 1, "snapshot", f"URL: https://shop.local/p{i}\nCART: {i} item(s)")
+    out = n.render()
+    assert calls and n.llm_calls == 1
+    assert "用户搜索了鼠标" in out
+
+    def boom(_raw):
+        raise RuntimeError("endpoint down")
+
+    n2 = NaiveLLMSummarizer(budget_tokens=60, keep_last=1, summarize_fn=boom)
+    for i in range(4):
+        n2.ingest(i + 1, "snapshot", f"URL: https://shop.local/p{i}\nCART: {i} item(s)")
+    out2 = n2.render()
+    assert n2.llm_calls == 0 and "[summary]" in out2     # 降级 stub 路径
+
+
+def test_real_webjudge_parses_verdicts():
+    judge = RealWebJudge(FakeProvider())
+    assert judge.parse_verdict("YES — 页面有订单号").startswith("YES")
+    assert judge.parse_verdict("NO — 未达成").startswith("NO")
+    assert judge.parse_verdict("UNCLEAR — 证据不足").startswith("UNCLEAR")
+    assert judge.parse_verdict("我觉得吧……").startswith("UNCLEAR")   # 不猜测
+
+
+def test_real_webjudge_endpoint_error_is_unclear_not_crash():
+    class BoomProvider:
+        def complete(self, *a, **k):
+            raise RuntimeError("503")
+
+    verdict = RealWebJudge(BoomProvider()).judge("prompt")
+    assert verdict.startswith("UNCLEAR")
+
+
+def test_provider_cache_key_deterministic():
+    p1 = OpenAICompatProvider(api_key="k")
+    p2 = OpenAICompatProvider(api_key="k")
+    assert p1._cache_key("s", "u", 0.0, 128) == p2._cache_key("s", "u", 0.0, 128)
+
+
+def test_provider_from_env_requires_key(monkeypatch):
+    monkeypatch.setenv("A11YPILOT_API_KEY", "")
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    from a11ypilot.provider import provider_from_env
+
+    with pytest.raises(ProviderError):
+        provider_from_env()
+
+
+def test_evaluate_llm_plumbing_with_fake_provider():
+    """三臂共享同一 provider 的 LLM 评测管线（真模型前先验证管道对称）。"""
+    provider = FakeProvider(rule=lambda s, u: '{"action": "fail"}')
+    reports = evaluate_llm(provider, repeats=1)
+    assert {r.arm for r in reports} == set(ARMS)
+    assert all(r.success_rate == 0.0 for r in reports)   # fail 原语诚实终止

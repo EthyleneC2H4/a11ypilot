@@ -173,10 +173,15 @@ class NaiveSummarizer:
         total = est_tokens("\n".join(e.text for e in self.entries)) + 40
         self.stats.anchors_lost = 0          # 单次渲染计数器归零（每步都会渲染）
         if total > self.budget * self.trigger:
-            head = " ".join(e.text.splitlines()[0] for e in self.entries[: -self.keep_last])
-            self.summary = f"[summary] 前 {len(self.entries) - self.keep_last} 步操作记录: " \
-                           f"{head[:160]}"
-            self.summarized_upto = len(self.entries) - self.keep_last
+            if self.summary is None:         # 已有摘要（如子类 LLM 版）不覆盖
+                head = " ".join(
+                    e.text.splitlines()[0] for e in self.entries[: -self.keep_last]
+                )
+                self.summary = f"[summary] 前 {len(self.entries) - self.keep_last} 步操作记录: " \
+                               f"{head[:160]}"
+            self.summarized_upto = max(
+                self.summarized_upto, len(self.entries) - self.keep_last
+            )
         parts: list[str] = []
         if self.summary:
             parts.append(self.summary)
@@ -239,6 +244,44 @@ class NullCompressor:
 
     def retrieve(self, obs_id: str) -> str | None:  # 接口对齐；无句柄语义
         return None
+
+
+class NaiveLLMSummarizer(NaiveSummarizer):
+    """对照臂升级选项（Phase B）：真 LLM 摘要版 naive。
+
+    对照公平性（ROADMAP §2.4）：与 a11ypilot 臂同模型、同触发阈值、同预算；
+    摘要调用次数由 llm_calls 埋点——a11ypilot 臂压缩零模型调用，这笔
+    「naive 多付的摘要成本」本身就是对比结论的一部分。摘要失败时降级回
+    stub 文本（免费端点不可用不拖垮实验）。
+    """
+
+    def __init__(self, budget_tokens: int, trigger: float = 0.8, keep_last: int = 2,
+                 summarize_fn=None) -> None:
+        super().__init__(budget_tokens, trigger=trigger, keep_last=keep_last)
+        self.summarize_fn = summarize_fn   # Callable[[str], str]；None 时等同父类
+        self.llm_calls = 0
+
+    def render(self) -> str:
+        total = est_tokens("\n".join(e.text for e in self.entries)) + 40
+        if (
+            self.summarize_fn is not None
+            and self.summary is None
+            and total > self.budget * self.trigger
+            and len(self.entries) > self.keep_last
+        ):
+            raw = "\n".join(
+                f"S{e.step} [{e.kind}] {e.text}"
+                for e in self.entries[: -self.keep_last]
+            )
+            try:
+                text = self.summarize_fn(raw)
+                self.llm_calls += 1
+                self.summary = f"[summary by {getattr(self.summarize_fn, 'model', 'llm')}] " \
+                               f"{text.strip()[:400]}"
+                self.summarized_upto = len(self.entries) - self.keep_last
+            except Exception:
+                pass                        # 降级：父类 stub 路径接管
+        return super().render()
 
 
 def anchors_in(entries_text: str) -> int:
