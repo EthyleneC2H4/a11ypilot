@@ -9,10 +9,9 @@ from __future__ import annotations
 from a11ypilot.compressor import HistoryCompressor
 from a11ypilot.failure_kb import (
     EVAL_SET,
-    FailureKB,
-    FailureRecord,
-    HashingEmbedder,
     SEED_RECORDS,
+    FailureKB,
+    HashingEmbedder,
     try_neural_embedder,
 )
 from a11ypilot.fake_browser import BrowserState, FakeBrowser

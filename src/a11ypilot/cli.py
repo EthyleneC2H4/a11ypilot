@@ -120,7 +120,7 @@ def demo() -> None:
     console.print(f"[{color}]判定: {verdict}[/{color}]")
 
     console.rule("[bold]6. ★ 失败经验库：自动归档 + BM25/embedding 双检索[/bold]")
-    from .failure_kb import EVAL_SET, FailureKB, SEED_RECORDS
+    from .failure_kb import EVAL_SET, SEED_RECORDS, FailureKB
 
     kb = FailureKB()
     for rec in SEED_RECORDS:               # C2：规范种子语料（8 错误族）
