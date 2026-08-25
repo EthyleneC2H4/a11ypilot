@@ -48,7 +48,9 @@ class PlaywrightBrowser:
         self._refs: dict[str, tuple[str, str, int]] = {}   # eN -> (role, name, nth)
         self._pw_mgr = sync_playwright if sync_playwright is None else _NoopMgr(sync_playwright)
         self._pw = self._pw_mgr.start()
-        self.browser = self._pw.chromium.launch(headless=headless)
+        # channel="chromium"：新 headless 模式复用完整 Chrome for Testing 二进制，
+        # 免去额外的 chrome-headless-shell 下载（确定性配置不变）
+        self.browser = self._pw.chromium.launch(headless=headless, channel="chromium")
         self.context = self.browser.new_context(
             viewport={"width": viewport[0], "height": viewport[1]},
             locale="en-US",

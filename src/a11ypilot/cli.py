@@ -133,13 +133,13 @@ def demo() -> None:
         FailureRecord("history", "ERROR: unknown page", "核对站点图核对页面名"),
     ):
         kb.record(rec)
-    res6 = run_task(FakeBrowser(BrowserState(fail_once={"Add to cart"})),
-                    ScriptedPolicy(["goto:search", "click:Wireless Mouse M100",
-                                    "click:Add to cart", "click:View cart",
-                                    "done"]),
-                    "kb-demo", BUDGET_TOKENS,
-                    HistoryCompressor(BUDGET_TOKENS),
-                    kb=kb)
+    run_task(FakeBrowser(BrowserState(fail_once={"Add to cart"})),
+             ScriptedPolicy(["goto:search", "click:Wireless Mouse M100",
+                             "click:Add to cart", "click:View cart",
+                             "done"]),
+             "kb-demo", BUDGET_TOKENS,
+             HistoryCompressor(BUDGET_TOKENS),
+             kb=kb)
     hits = kb.search("element detached clicking")
     top_fix = hits[0].fix_text if hits else "(无命中)"
     console.print(f"库内经验 {len(kb._rows())} 条（含本次重试成功自动归档）；"

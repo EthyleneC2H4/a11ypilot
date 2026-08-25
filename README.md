@@ -4,21 +4,33 @@
 > 本仓库把 headroomd 式上下文压缩移植为 **GUI 观察历史压缩器**，并用三方对比实验
 > （无压缩 vs browser-use 式通用摘要 vs 本压缩器）量化它的贡献。
 
-A11yPilot（MVP）= aria snapshot 感知 + 五原语受限动作空间 + 显式失败恢复状态机 +
+A11yPilot = aria snapshot 感知 + 五原语受限动作空间 + 显式失败恢复状态机 +
 **观察历史压缩器**（锚点白名单 / 两级哈希去重 / retrieve 回放句柄）+ 三方对比评测 harness。
-MVP 全程离线确定性（FakeBrowser 回放确定性站点图）；Playwright/WebArena 接入位见路线图。
+双轨执行：FakeBrowser 离线确定性回放（默认测试路径）+ PlaywrightBrowser 真浏览器
+executor（`-m real_browser` 冒烟）。
 
 ## 30 秒跑起来
 
 ```bash
 uv sync
-uv run pytest -q          # 离线确定性测试
-uv run a11ypilot demo     # 五幕演示（EXIT 0 即通过）
+uv run pytest -q          # 离线确定性测试（80 passed）
+uv run a11ypilot demo     # 六幕演示（EXIT 0 即通过）
 ```
 
-demo 五幕：① aria snapshot 解析与 grounding → ② 失败恢复状态机（注入一次性故障，
+demo 六幕：① aria snapshot 解析与 grounding → ② 失败恢复状态机（注入一次性故障，
 报错→diff→重 grounding→重试） → ③ ★ 压缩器渲染结果与 retrieve 句柄 →
-④ **三方对比表**（15 步任务 × 每臂 3 重复）→ ⑤ WebJudge 裁判管线（Mock 版）。
+④ **三方对比表**（canonical 15 步任务 × 每臂 3 重复）→ ⑤ WebJudge 裁判管线 →
+⑥ ★ 失败经验库（自动归档 + BM25/embedding 检索对比表）。
+
+更多命令：
+
+```bash
+uv run a11ypilot report                    # 25 任务套件 × bootstrap CI → report.html
+uv run a11ypilot experiment                # 分化实验（离线确定性版）
+uv run a11ypilot experiment --live         # 同上，走免费端点真模型（需 key）
+uv run playwright install chromium         # 真浏览器冒烟的一次性准备
+uv run pytest -q -m real_browser           # 真浏览器冒烟（15 步任务 file:// 店面跑通）
+```
 
 ## 招牌实验：压缩器三方对比（W3-4 完整版的设计骨架）
 
@@ -33,8 +45,10 @@ demo 五幕：① aria snapshot 解析与 grounding → ② 失败恢复状态�
 - **溢出率形式化定义**：模型实际收到的上下文超过预算（触达窗口上限或触发截断事件）的任务占比。
 - **锚点丢失埋点**：原始历史中出现过、渲染结果中消失的 `URL:/CART:/FORM:/ERROR:` 行数——
   这是「通用摘要会丢什么」的机器可查证据。
-- MVP 的策略层为脚本策略（不读上下文），故三臂成功率相同；接真模型后成功率分化是 W1 实验。
-  token 口径 = chars//4 代理，诚实标注；每臂重复次数参数化，bootstrap CI 在真模型阶段启用。
+- 策略层三档（诚实口径）：ScriptedPolicy 不读上下文 ⇒ 三臂成功率相同；
+  **AnchorGatePolicy 读上下文** ⇒ 分化表已出（naive 臂成功率 0%——CART 锚点被摘要
+  蒸发后策略诚实放弃；`uv run a11ypilot experiment` 可复现）；LLMPolicy 真模型数字
+  待免费端点 key 配置。token 口径 = chars//4 代理，诚实标注；bootstrap CI 已内建。
 
 ## 压缩器的三条机制级差异（对 browser-use 内置 compaction）
 
@@ -53,21 +67,28 @@ demo 五幕：① aria snapshot 解析与 grounding → ② 失败恢复状态�
 
 ```
 src/a11ypilot/
-├── obs.py            # aria snapshot 解析 / ref grounding / dom_diff
-├── fake_browser.py   # 确定性站点图回放（Playwright 替身，接口对齐）
-├── compressor.py     # ★ HistoryCompressor + 对照臂 NaiveSummarizer/NullCompressor
-├── failure_kb.py     # FTS5/BM25 失败经验检索（无 FTS5 构建降级 LIKE）
-├── loop.py           # 五原语动作空间 + 重试状态机 + run_task
-├── harness.py        # 三方对比评测（成功率/步数/token/溢出率/锚点丢失）
-├── webjudge.py       # WebJudge 骨架（Mock 确定性裁判；真模型接入位）
-└── cli.py            # task / demo
+├── obs.py               # aria snapshot 解析 / ref grounding / dom_diff
+├── browser.py           # ★ Browser 协议（Fake 与 Playwright 双实现的契约）
+├── fake_browser.py      # 确定性站点图回放（Playwright 替身，接口对齐）
+├── playwright_browser.py# 真浏览器 executor（ref 注入适配层）
+├── compressor.py        # ★ HistoryCompressor + 对照臂（含 LLM 摘要选项）
+├── failure_kb.py        # FTS5/BM25 + HashingEmbedder 双检索 + 命中率对比
+├── loop.py              # 五原语动作空间 + 重试状态机 + run_task（kb 自动归档钩子）
+├── policy.py            # Policy 协议 + LLMPolicy + AnchorGatePolicy（分化演示）
+├── provider.py          # OpenAI-compatible 免费端点客户端（stdlib、缓存、退避）
+├── tasks.py             # 25 任务套件（goal/gold 计划/fail_once/验收断言）
+├── harness.py           # canonical 三方对比 + run_suite（bootstrap CI）
+├── report.py            # 静态 HTML 报告页（主表/热力图/失败附录）
+├── webjudge.py          # WebJudge（Mock 词表 + RealWebJudge 免费端点版）
+└── cli.py               # task / demo / report / experiment
 ```
 
 ## 路线图
 
-W1：Playwright executor（替换 FakeBrowser）+ LLMPolicy（免费节点）；10 任务录屏。
-W2：WebArena 自托管子集 + BrowserGym 适配 + 真 WebJudge。W3-4：完整三方对比 +
-SoM 视觉兜底通道。W5-8：chrome-devtools-mcp 开发者视角工具集；向上游 browser-use 提 PR。
+Phase A–D 已完成（真浏览器双轨、LLMPolicy 管线与离线分化实验、25 任务套件 +
+CI 报告页、经验库双检索与自动归档）。当前待办：配置 `A11YPILOT_API_KEY` 后跑
+`experiment --live` 真模型分化数据；WebArena 自托管（Phase E）需批准云主机后执行。
+详见 `ROADMAP.md`。
 
 ## 成本纪律
 
