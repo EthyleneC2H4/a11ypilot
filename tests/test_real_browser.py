@@ -115,6 +115,22 @@ def test_extension_page_login_flow(real_browser):
     assert "Welcome to ShopLocal" in real_browser.last_snapshot_text
 
 
+def test_extension_page_validation_failure_yields_error_observation(real_browser):
+    """B1 失败路径抽检：空表单点 Sign in 在真轨也返回 ("error", "ERROR: …")。
+
+    与 FakeBrowser 校验失败的观察语义逐字对齐（browser.py 冻结协议：error
+    观察以 ERROR: 开头）——重试状态机与 ERROR: 锚点白名单在真轨同样生效。
+    """
+    kind, _ = real_browser.goto("login")
+    assert kind == "snapshot"
+    sign_ref = find_ref(real_browser.last_snapshot_text, "Sign in")
+    kind, text = real_browser.click(sign_ref)
+    assert kind == "error", text
+    assert text == "ERROR: form invalid: email and password required"
+    # 页面未跳转，仍停在 login（副作用不发生，对齐 Fake 的校验拦截）
+    assert real_browser.last_snapshot_text.splitlines()[0].endswith("/login.html")
+
+
 def test_unknown_page_yields_error(real_browser):
     kind, text = real_browser.goto("nonexistent")
     assert kind == "error" and text.startswith("ERROR: unknown page")

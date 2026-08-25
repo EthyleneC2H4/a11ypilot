@@ -9,7 +9,10 @@ loop/harness/compressor 零感知。关键适配——
    适配在本层消化，禁止为迁就格式差异改动 obs.py 解析器语义。
 2. 锚点行：页面用 ``data-anchor`` 属性显式声明 CART:/FORM: 等锚点内容，
    本层读取后置于 URL 行之后——与 Fake 的锚点行格式逐字对齐。
-3. 确定性：固定 viewport/locale/时区/reduced-motion；file:// 站点零网络；
+3. 错误观察：点击成功后探测可见的校验错误（约定 id 以 ``-error`` 结尾且
+   未隐藏、文本以 ``ERROR:`` 开头），命中则降级返回 ``("error", 文本)``——
+   与 Fake 校验失败的观察语义对齐，重试状态机 / ERROR: 锚点白名单双轨生效。
+4. 确定性：固定 viewport/locale/时区/reduced-motion；file:// 站点零网络；
    fail_once 故障注入语义与 FakeBrowser 一致（首次必失败、副作用不发生）。
 """
 
@@ -26,6 +29,9 @@ INTERACTIVE_ROLES = frozenset({
 
 # aria snapshot YAML 行：- role "name"（尾部属性如 [level=1] 容忍）
 YAML_LINE_RE = re.compile(r'^\s*-\s+(\w+)\s+"((?:[^"\\]|\\.)*)"')
+
+# 无 -error 约定页面的兜底：aria YAML 中带引号的 ERROR: 段落文本
+YAML_ERR_LINE_RE = re.compile(r'-\s+\w+\s+"(ERROR:[^"]*)"')
 
 SHOP_DIR = Path(__file__).resolve().parents[2] / "examples" / "shop"
 
@@ -97,7 +103,32 @@ class PlaywrightBrowser:
             loc.click(timeout=5_000)
         except Exception as exc:
             return "error", f"ERROR: element detached while clicking '{name}' [ref={ref}] ({exc})"
-        return "snapshot", self.snapshot()
+        text = self.snapshot()
+        err = self._visible_error()
+        if err:                      # 表单校验失败等：与 Fake 的 error 观察语义对齐
+            return "error", err
+        return "snapshot", text
+
+    def _visible_error(self) -> str | None:
+        """点击后的可见校验错误探测。
+
+        主路径：id 以 -error 结尾且可见、文本以 ERROR: 开头的元素（店面约定，
+        与 data-anchor 同思想的显式声明）；兜底扫 aria YAML 中带引号的
+        ERROR: 段落行。均未命中返回 None（正常快照观察）。
+        """
+        try:
+            errs = self.page.eval_on_selector_all(
+                '[id$="-error"]',
+                "els => els.filter(e => !e.hidden && e.offsetParent !== null)"
+                ".map(e => (e.textContent || '').trim())"
+                ".filter(t => t.startsWith('ERROR:'))",
+            )
+        except Exception:
+            errs = []
+        if errs:
+            return errs[0]
+        m = YAML_ERR_LINE_RE.search(self.last_snapshot_text)
+        return m.group(1) if m else None
 
     def type_text(self, ref: str, text: str) -> tuple[str, str]:
         loc = self._resolve_ref(ref)
