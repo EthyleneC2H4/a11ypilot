@@ -54,6 +54,44 @@ PAGES: dict[str, list[tuple[str, str]]] = {
     ],
 }
 
+# ---- Phase C 扩展站点（只增不改：既有页面的元素表逐字冻结，保护招牌数字）----
+PAGES.update({
+    "deals": [
+        ("heading", "Today's deals"),
+        ("link", "Limited deal: USB-C Hub"),
+        ("link", "Back to search"),
+    ],
+    "filter": [
+        ("heading", "Filter results"),
+        ("textbox", "max price"),
+        ("button", "Apply filters"),
+        ("link", "Wireless Mouse M100"),
+        ("link", "Mechanical Keyboard K7"),
+    ],
+    "login": [
+        ("heading", "Sign in"),
+        ("textbox", "email"),
+        ("textbox", "password"),
+        ("button", "Sign in"),
+    ],
+    "wishlist": [
+        ("heading", "Your wishlist"),
+        ("textbox", "item name"),
+        ("button", "Save item"),
+        ("text", "WISHLIST_LINE"),
+        ("button", "Move all to cart"),
+    ],
+    "orders": [
+        ("heading", "Order history"),
+        ("text", "LAST_ORDER_LINE"),
+    ],
+    "review": [
+        ("heading", "Leave a review"),
+        ("textbox", "comment"),
+        ("button", "Submit review"),
+    ],
+})
+
 
 @dataclass
 class BrowserState:
@@ -64,6 +102,11 @@ class BrowserState:
     order_id: str | None = None
     fail_once: set[str] = field(default_factory=set)   # 元素名 → 首次点击必失败
     _failed_already: set[str] = field(default_factory=set)
+    # ---- Phase C 扩展状态（只增不改）----
+    logged_in: bool = False
+    wishlist: list[str] = field(default_factory=list)
+    reviews: list[str] = field(default_factory=list)
+    filter_applied: str | None = None                  # 最近一次筛选的 max price
 
 
 class FakeBrowser:
@@ -89,6 +132,10 @@ class FakeBrowser:
         elif page == "checkout":
             filled = ", ".join(f"{k}={v}" for k, v in st.form.items()) or "empty"
             lines.append(f"FORM: {filled}")
+        elif page == "wishlist":                       # Phase C：锚点格式与 CART 同族
+            lines.append(
+                f"CART: {len(st.cart)} items [{', '.join(st.cart) or 'empty'}]"
+            )
         ref_n = 0
         for role, name in PAGES[page]:
             shown = name.replace("PRODUCT_NAME", st.product or "?")
@@ -97,6 +144,14 @@ class FakeBrowser:
             shown = shown.replace(
                 "ORDER_LINE",
                 f"order id: {st.order_id}" if st.order_id else "no order yet",
+            )
+            shown = shown.replace(
+                "WISHLIST_LINE",
+                ", ".join(st.wishlist) or "empty wishlist",
+            )
+            shown = shown.replace(
+                "LAST_ORDER_LINE",
+                f"last order: {st.order_id}" if st.order_id else "no orders yet",
             )
             if role in ("link", "button", "textbox"):
                 ref_n += 1
@@ -158,7 +213,7 @@ class FakeBrowser:
             st.page = transitions[name]
         elif name == "Go" and st.page == "search":
             st.page = "search"  # 搜索结果即本页列表（简化）
-        elif name.endswith(("M100", "K7")):
+        elif name.endswith(("M100", "K7", "USB-C Hub")):
             st.product, st.page = name, "item"
         elif name == "Add to cart":
             st.cart.append(st.product)
@@ -167,6 +222,29 @@ class FakeBrowser:
                 return "error", "ERROR: form invalid: email required"
             st.order_id = f"ORD-{sum(ord(c) for c in st.form['email']) % 9000 + 1000}"
             st.page = "confirm"
+        elif name == "Sign in":                        # Phase C 扩展转换（只增）
+            if not st.form.get("email") or not st.form.get("password"):
+                return "error", "ERROR: form invalid: email and password required"
+            st.logged_in = True
+            st.page = "home"
+        elif name == "Save item":
+            item = st.form.get("item name")
+            if not item:
+                return "error", "ERROR: form invalid: item name required"
+            st.wishlist.append(item)
+        elif name == "Move all to cart":
+            if not st.wishlist:
+                return "error", "ERROR: wishlist empty"
+            st.cart.extend(st.wishlist)
+            st.wishlist = []
+        elif name == "Apply filters":
+            st.filter_applied = st.form.get("max price")
+            st.page = "filter"                          # 筛选结果即本页列表（简化）
+        elif name == "Submit review":
+            comment = st.form.get("comment")
+            if not comment:
+                return "error", "ERROR: form invalid: comment required"
+            st.reviews.append(comment)
         return "snapshot", self.snapshot()
 
     def type_text(self, ref: str, text: str) -> tuple[str, str]:

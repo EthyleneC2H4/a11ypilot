@@ -1,6 +1,8 @@
-"""A11yPilot CLI —— demo / task。全程离线确定性。"""
+"""A11yPilot CLI —— demo / task / report / experiment。全程离线确定性。"""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -93,11 +95,11 @@ def demo() -> None:
         f"去重折叠={st.dups_collapsed}, 归档句柄={st.archived}"
     )
 
-    console.rule("[bold]4. 三方对比（招牌实验骨架）：15 步 × 每臂 3 重复[/bold]")
+    console.rule("[bold]4. 三方对比（招牌实验骨架）：15 步任务 × 每臂 3 重复[/bold]")
     table = Table(show_lines=False)
     for col in ("配置臂", "成功率", "平均步数", "prompt tok", "溢出率", "锚点丢失"):
         table.add_column(col)
-    for r in evaluate(repeats=3):
+    for r in evaluate(repeats=3):          # canonical 单任务口径（招牌数字契约）
         table.add_row(
             r.arm, f"{r.success_rate:.0%}", f"{r.avg_steps:.1f}",
             str(r.avg_prompt_tokens), f"{r.overflow_rate:.0%}",
@@ -105,7 +107,7 @@ def demo() -> None:
         )
     console.print(table)
     console.print("[dim]预算=450tok（刻意收紧）；token=chars//4 代理口径；"
-                  "接真模型后补 bootstrap CI[/dim]")
+                  "25 任务套件评测见 a11ypilot report[/dim]")
 
     console.rule("[bold]5. WebJudge 裁判管线（Mock，W2 接免费节点真模型）[/bold]")
     from .webjudge import MockWebJudge, build_judge_prompt
@@ -117,6 +119,86 @@ def demo() -> None:
     color = "green" if verdict.startswith("YES") else "yellow"
     console.print(f"[{color}]判定: {verdict}[/{color}]")
     console.print("\n[green]demo 完成（全程离线，EXIT 0 即通过）[/green]")
+
+
+@app.command()
+def report(
+    out: str = typer.Option("report.html", help="输出 HTML 路径"),
+    repeats: int = typer.Option(5, help="每臂每任务重复次数"),
+    budget: int = typer.Option(BUDGET_TOKENS, help="上下文预算（token 代理）"),
+) -> None:
+    """25 任务套件三方对比 + bootstrap CI → 静态 HTML 报告页（离线）。"""
+    from .harness import DEFAULT_SEED, run_suite
+    from .report import build_html_report
+
+    console.print(f"运行套件评测：25 任务 × 3 臂 × {repeats} 重复 …")
+    sr = run_suite(repeats=repeats, budget=budget, seed=DEFAULT_SEED)
+    table = Table(show_lines=False)
+    for col in ("配置臂", "成功率", "95% CI", "prompt tok", "溢出率", "锚点丢失"):
+        table.add_column(col)
+    for r in sr.arms:
+        ci = (f"[{r.success_ci[0]:.2f}, {r.success_ci[1]:.2f}]"
+              if r.success_ci else "—")
+        table.add_row(
+            r.arm, f"{r.success_rate:.0%}", ci, f"{r.avg_prompt_tokens:,}",
+            f"{r.overflow_rate:.0%}", f"{r.avg_anchors_lost:.1f}",
+        )
+    console.print(table)
+    html_text = build_html_report(sr)
+    Path(out).write_text(html_text, encoding="utf-8")
+    fails = len(sr.failures())
+    console.print(
+        f"报告已写入 [bold]{out}[/bold] "
+        f"（{sr.n_tasks} 任务 × {repeats} 重复，失败案例 {fails} 个）"
+    )
+
+
+@app.command()
+def experiment(
+    live: bool = typer.Option(False, help="调用真实免费端点（需 A11YPILOT_API_KEY）"),
+    repeats: int = typer.Option(3, help="每臂重复次数"),
+) -> None:
+    """三方分化实验：离线确定性版（默认）或免费端点真模型版（--live）。"""
+    from .harness import evaluate_divergence
+
+    if not live:
+        console.rule("[bold]分化实验（AnchorGatePolicy 离线确定性版）[/bold]")
+        table = Table(show_lines=False)
+        for col in ("配置臂", "成功率", "平均步数", "溢出率", "锚点丢失"):
+            table.add_column(col)
+        for r in evaluate_divergence(repeats=repeats):
+            table.add_row(
+                r.arm, f"{r.success_rate:.0%}", f"{r.avg_steps:.1f}",
+                f"{r.overflow_rate:.0%}", f"{r.avg_anchors_lost:.1f}",
+            )
+        console.print(table)
+        console.print(
+            "[dim]同一上下文读取型策略：naive 臂在 gate 检查点已把 CART 锚点"
+            "摘要蒸发 → 诚实放弃；a11ypilot 锚点白名单保住关键状态。"
+            "真模型版加 --live。[/dim]"
+        )
+        return
+
+    from .harness import evaluate_llm
+    from .provider import provider_from_env
+
+    try:
+        provider = provider_from_env()
+    except Exception as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2)
+    console.rule(f"[bold]LLMPolicy 三方对比（{provider.model} @ 免费端点）[/bold]")
+    table = Table(show_lines=False)
+    for col in ("配置臂", "成功率", "平均步数", "溢出率", "锚点丢失"):
+        table.add_column(col)
+    for r in evaluate_llm(provider, repeats=repeats):
+        table.add_row(
+            r.arm, f"{r.success_rate:.0%}", f"{r.avg_steps:.1f}",
+            f"{r.overflow_rate:.0%}", f"{r.avg_anchors_lost:.1f}",
+        )
+    console.print(table)
+    console.print(f"[dim]LLM 调用 {provider.stats.calls} 次，"
+                  f"缓存命中 {provider.stats.cache_hits} 次[/dim]")
 
 
 if __name__ == "__main__":

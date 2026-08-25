@@ -113,6 +113,7 @@ def run_task(
     compressor: HistoryCompressor | NaiveSummarizer | NullCompressor | None,
     goal_marker: str = "order id:",
     goal: str = "",
+    accept=None,
 ) -> EpisodeResult:
     """单任务单次执行。
 
@@ -122,6 +123,9 @@ def run_task(
     token 记账语义（招牌数字契约）：每成功执行一步后累计 mem.render() 的
     token——该渲染同时作为下一步 next_action(context) 的策略输入；重试与
     终态步不重复计入。LLM 策略的额外调用成本单独埋点（policy.llm_calls）。
+
+    accept：任务验收函数（browser → bool）。None 时默认订单判定（下单类
+    任务语义）；Phase C 任务集按任务注入各自断言。
     """
     mem = compressor or NullCompressor(budget_tokens)
     policy.start(goal)
@@ -143,7 +147,7 @@ def run_task(
             mem.ingest(step, "note", obs_text)
             traces.append(StepTrace(step, action, "terminal"))
             if action.startswith("done"):
-                success = browser.order_placed()
+                success = accept(browser) if accept is not None else browser.order_placed()
                 break
             policy.advance()
             continue

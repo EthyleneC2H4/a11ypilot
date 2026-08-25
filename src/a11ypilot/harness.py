@@ -7,11 +7,12 @@
 
 指标：成功率 / 平均步数 / prompt token 总量 / 溢出率 / 锚点丢失数。
 每配置 repeats 次重复（确定性策略下结果一致，接口为真模型方差留位），
-bootstrap CI 在接真模型后启用——MVP 报告均值并诚实标注。
+bootstrap CI 由 run_suite 提供（种子化，可复现）。
 """
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass
 
 from .compressor import HistoryCompressor, NaiveSummarizer, NullCompressor
@@ -38,8 +39,7 @@ LONG_TASK_PLAN = [
     "done",
 ]
 
-TASKS = {"long-checkout-15": LONG_TASK_PLAN}
-
+TASKS = {"long-checkout-15": LONG_TASK_PLAN}   # canonical 单任务（招牌数字口径）
 
 def make_arm(name: str, budget: int):
     if name == "no-compress":
@@ -62,6 +62,8 @@ class ArmReport:
     avg_prompt_tokens: int
     overflow_rate: float
     avg_anchors_lost: float
+    success_ci: tuple[float, float] | None = None    # bootstrap 95% CI（percentile）
+    overflow_ci: tuple[float, float] | None = None
 
 
 def run_episode(arm: str, plan: list[str], budget: int = BUDGET_TOKENS) -> EpisodeResult:
@@ -73,19 +75,22 @@ def run_episode(arm: str, plan: list[str], budget: int = BUDGET_TOKENS) -> Episo
 
 
 def evaluate(repeats: int = 3, budget: int = BUDGET_TOKENS) -> list[ArmReport]:
+    """canonical 单任务评测（招牌数字口径：15 步任务 × repeats）。
+
+    套件级评测用 run_suite（Phase C）。
+    """
     reports = []
     for arm in ARMS:
         factory = make_arm(arm, budget)
         episodes: list[EpisodeResult] = []
-        for _plan_name, plan in TASKS.items():
-            for _ in range(repeats):
-                state = BrowserState(fail_once={"Add to cart"})
-                browser = FakeBrowser(state)
-                policy = ScriptedPolicy(list(plan))
-                episodes.append(
-                    run_task(browser, policy, task_name=_plan_name,
-                             budget_tokens=budget, compressor=factory())
-                )
+        for _ in range(repeats):
+            state = BrowserState(fail_once={"Add to cart"})
+            browser = FakeBrowser(state)
+            episodes.append(
+                run_task(browser, ScriptedPolicy(list(LONG_TASK_PLAN)),
+                         task_name="long-checkout-15",
+                         budget_tokens=budget, compressor=factory())
+            )
         n = len(episodes)
         reports.append(
             ArmReport(
@@ -98,6 +103,109 @@ def evaluate(repeats: int = 3, budget: int = BUDGET_TOKENS) -> list[ArmReport]:
             )
         )
     return reports
+
+
+# ---- Phase C：任务套件评测 + bootstrap CI ----
+
+DEFAULT_SEED = 20260825     # 实验可复现：bootstrap 重采样种子（AGENTS.md #5）
+
+
+@dataclass
+class EpisodeRecord:
+    task: str
+    arm: str
+    category: str
+    success: bool
+    steps: int
+    prompt_tokens: int
+    overflow: bool
+    anchors_lost: int
+    traces_summary: str = ""       # 失败案例附录用：末几步动作摘要
+
+
+@dataclass
+class SuiteReport:
+    arms: list[ArmReport]
+    records: list[EpisodeRecord]
+    budget: int
+    repeats: int
+    n_tasks: int
+    seed: int
+
+    def records_for(self, arm: str) -> list[EpisodeRecord]:
+        return [r for r in self.records if r.arm == arm]
+
+    def failures(self) -> list[EpisodeRecord]:
+        return [r for r in self.records if not r.success]
+
+
+def bootstrap_ci(values: list[float], n_boot: int = 1000,
+                 seed: int = DEFAULT_SEED) -> tuple[float, float]:
+    """percentile bootstrap CI；确定性策略下方差为零 → 退化区间（诚实呈现）。"""
+    rng = random.Random(seed)
+    n = len(values)
+    if n == 0:
+        return (0.0, 0.0)
+    stats = sorted(
+        sum(rng.choices(values, k=n)) / n for _ in range(n_boot)
+    )
+    lo = stats[int(0.025 * n_boot)]
+    hi = stats[min(n_boot - 1, int(0.975 * n_boot))]
+    return (lo, hi)
+
+
+def run_suite(
+    repeats: int = 5,
+    budget: int = BUDGET_TOKENS,
+    tasks: list | None = None,
+    seed: int = DEFAULT_SEED,
+) -> SuiteReport:
+    """全套件三方对比：每任务 × 每臂 × repeats，产出逐回合记录与臂级报告。"""
+    from .tasks import suite_tasks
+
+    the_tasks = tasks if tasks is not None else suite_tasks()
+    records: list[EpisodeRecord] = []
+    for t in the_tasks:
+        for arm in ARMS:
+            factory = make_arm(arm, budget)
+            for rep in range(repeats):
+                state = BrowserState(fail_once=set(t.fail_once))
+                browser = FakeBrowser(state)
+                res = run_task(browser, ScriptedPolicy(list(t.plan)),
+                               task_name=t.name, budget_tokens=budget,
+                               compressor=factory(), accept=t.accepts)
+                tail = " > ".join(x.action.split(" (")[0] for x in res.traces[-4:])
+                records.append(
+                    EpisodeRecord(
+                        task=t.name, arm=arm, category=t.category,
+                        success=res.success, steps=res.steps,
+                        prompt_tokens=res.prompt_tokens, overflow=res.overflow,
+                        anchors_lost=res.anchors_lost, traces_summary=tail,
+                    )
+                )
+
+    arms: list[ArmReport] = []
+    for arm in ARMS:
+        recs = [r for r in records if r.arm == arm]
+        n = len(recs)
+        succ_vals = [1.0 if r.success else 0.0 for r in recs]
+        ovf_vals = [1.0 if r.overflow else 0.0 for r in recs]
+        arms.append(
+            ArmReport(
+                arm=arm,
+                success_rate=sum(succ_vals) / n,
+                avg_steps=sum(r.steps for r in recs) / n,
+                avg_prompt_tokens=int(sum(r.prompt_tokens for r in recs) / n),
+                overflow_rate=sum(ovf_vals) / n,
+                avg_anchors_lost=sum(r.anchors_lost for r in recs) / n,
+                success_ci=bootstrap_ci(succ_vals, seed=seed + hash(arm) % 1000),
+                overflow_ci=bootstrap_ci(ovf_vals, seed=seed + 500 + hash(arm) % 1000),
+            )
+        )
+    return SuiteReport(
+        arms=arms, records=records, budget=budget, repeats=repeats,
+        n_tasks=len(the_tasks), seed=seed,
+    )
 
 
 # ---- Phase B：上下文读取策略下的三方分化（离线确定性）----
