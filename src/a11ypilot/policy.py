@@ -126,7 +126,10 @@ class LLMPolicy:
         try:
             raw = self.provider.complete(
                 ACTION_SYSTEM, user + self._history_tail(), temperature=0.0,
-                max_tokens=128,
+                # 推理型模型（如 nemotron-3-ultra）的思维链走独立字段，正文只含
+                # 最终 JSON；但预算过小（128）会在思维链中途截断导致正文为空。
+                # 512 实测足够（免费端点无成本约束），且比更大值更快收敛。
+                max_tokens=512,
             )
         except Exception as exc:           # 端点故障 → 走 fail 原语而非崩溃
             self.llm_calls += 1
