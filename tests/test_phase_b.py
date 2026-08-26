@@ -24,7 +24,12 @@ from a11ypilot.harness import (
 )
 from a11ypilot.loop import ScriptedPolicy, run_task
 from a11ypilot.policy import LLMPolicy
-from a11ypilot.provider import FakeProvider, OpenAICompatProvider, ProviderError
+from a11ypilot.provider import (
+    FakeProvider,
+    OpenAICompatProvider,
+    ProviderError,
+    provider_from_env,
+)
 from a11ypilot.webjudge import RealWebJudge
 
 
@@ -212,6 +217,22 @@ def test_provider_from_env_requires_key(monkeypatch):
 
     with pytest.raises(ProviderError):
         provider_from_env()
+
+
+def test_provider_from_env_wires_disk_cache(monkeypatch, tmp_path):
+    """ROADMAP §8.2「响应磁盘缓存已内建」承诺落地：默认接盘，路径可覆盖。
+
+    免费额度纪律：同 prompt 重跑命中缓存不重复消耗额度；缓存键含模型名，
+    换模型互不污染（_cache_key 哈希口径见 test_provider_cache_key_deterministic）。
+    """
+    monkeypatch.setenv("A11YPILOT_API_KEY", "k")
+    monkeypatch.setenv("A11YPILOT_CACHE_PATH", str(tmp_path / "cache.json"))
+    p = provider_from_env()
+    assert p.cache_path == tmp_path / "cache.json"
+
+    monkeypatch.delenv("A11YPILOT_CACHE_PATH")
+    default_p = provider_from_env()
+    assert default_p.cache_path is not None and "a11ypilot" in str(default_p.cache_path)
 
 
 def test_evaluate_llm_plumbing_with_fake_provider():

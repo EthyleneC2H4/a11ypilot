@@ -102,6 +102,9 @@ class OpenAICompatProvider:
                 headers={
                     "Content-Type": "application/json",
                     "Authorization": f"Bearer {self.api_key}",
+                    # 部分网关（如 OpenCode Zen）的 WAF 拦截默认 Python-urllib UA
+                    # （403 Forbidden）；显式声明客户端身份
+                    "User-Agent": "a11ypilot/0.1 (stdlib-urllib)",
                 },
                 method="POST",
             )
@@ -143,8 +146,13 @@ class FakeProvider:
 
 def provider_from_env(environ: dict[str, str] | None = None) -> OpenAICompatProvider:
     """从环境变量装配：A11YPILOT_BASE_URL / A11YPILOT_MODEL /
-    A11YPILOT_API_KEY（兼容 NVIDIA_API_KEY）。缺 key 时抛 ProviderError。"""
+    A11YPILOT_API_KEY（兼容 NVIDIA_API_KEY）。缺 key 时抛 ProviderError。
+
+    响应磁盘缓存默认开启（ROADMAP §8.2 承诺）：路径 ~/.cache/a11ypilot/llm-cache.json，
+    可用 A11YPILOT_CACHE_PATH 覆盖——同 prompt 重跑不重复消耗免费额度。
+    """
     import os
+    from pathlib import Path
 
     env = environ if environ is not None else os.environ
     key = env.get("A11YPILOT_API_KEY") or env.get("NVIDIA_API_KEY") or ""
@@ -153,8 +161,12 @@ def provider_from_env(environ: dict[str, str] | None = None) -> OpenAICompatProv
             "缺少 API key：请设置 A11YPILOT_API_KEY（或 NVIDIA_API_KEY）。"
             "免费端点申请见 build.nvidia.com；本仓库禁止付费 API。"
         )
+    cache = env.get("A11YPILOT_CACHE_PATH") or str(
+        Path.home() / ".cache" / "a11ypilot" / "llm-cache.json"
+    )
     return OpenAICompatProvider(
         base_url=env.get("A11YPILOT_BASE_URL", DEFAULT_BASE_URL),
         api_key=key,
         model=env.get("A11YPILOT_MODEL", DEFAULT_MODEL),
+        cache_path=cache,
     )
