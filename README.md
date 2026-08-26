@@ -1,108 +1,232 @@
+<div align="center">
+
 # A11yPilot
 
-> **浏览器 Agent 的上下文不是越全越好，而是越「可检索」越好。**
-> 本仓库把 headroomd 式上下文压缩移植为 **GUI 观察历史压缩器**，并用三方对比实验
-> （无压缩 vs browser-use 式通用摘要 vs 本压缩器）量化它的贡献。
+### For browser agents, context isn't better when it's bigger — it's better when it's *retrievable*.
 
-A11yPilot = aria snapshot 感知 + 五原语受限动作空间 + 显式失败恢复状态机 +
-**观察历史压缩器**（锚点白名单 / 两级哈希去重 / retrieve 回放句柄）+ 三方对比评测 harness。
-双轨执行：FakeBrowser 离线确定性回放（默认测试路径）+ PlaywrightBrowser 真浏览器
-executor（`-m real_browser` 冒烟）。
+**An observation-history compressor for accessibility-tree browser agents,
+quantified through a controlled three-arm comparison.**
 
-## 30 秒跑起来
+English · [简体中文](README.zh-CN.md)
 
-```bash
-uv sync
-uv run pytest -q          # 离线确定性测试（80 passed）
-uv run a11ypilot demo     # 六幕演示（EXIT 0 即通过）
+![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
+![uv](https://img.shields.io/badge/uv-managed-DE5FE9)
+![Tests](https://img.shields.io/badge/tests-offline%20deterministic%20%C2%B7%20green-16a34a)
+![Playwright](https://img.shields.io/badge/browser-dual--track%20(Fake%20%7C%20Playwright)-ca8a04)
+![Cost](https://img.shields.io/badge/LLM-free--tier%20only-f97316)
+![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)
+
+</div>
+
+---
+
+LLM browser agents keep every observation in a growing context. On long tasks that
+context either **overflows** the window or **drowns the model's attention** in stale
+snapshots. The standard fix — generic periodic summarization — saves tokens but
+silently evaporates precisely the state an agent needs hours later: what's in the
+cart, what the form already says, which URL failed, what the last error was.
+
+A11yPilot treats history compression as a first-class research object. Instead of
+asserting "our compressor is better," it pins the claim to a **three-arm controlled
+experiment** with machine-checkable metrics, sentinel tests that freeze the
+relations between arms, and an honesty discipline that forbids overclaiming.
+
+## The three arms
+
+| Arm | Compressor | Expected profile |
+|---|---|---|
+| `no-compress` | `NullCompressor` — verbatim history | must overflow on long tasks |
+| `naive-summarize` | `NaiveSummarizer` — threshold-triggered full summary | cheapest tokens, loses anchors (>0) |
+| `a11ypilot` | `HistoryCompressor` — anchor whitelist + hash dedup + retrieval handles | zero overflow, zero anchor loss, small token premium |
+
+Every relation in this table is enforced by sentinel tests (`test_three_arm_tradeoff_story`,
+`test_canonical_evaluate_numbers_unchanged`). If a change turns a sentinel red, the
+change altered the measurement — weakening the assertion to get green is not allowed.
+
+## Results
+
+### ① Offline signature experiment — deterministic, reproducible
+
+Canonical 15-step checkout task × 3 repeats per arm, deliberately tight 450-token
+budget (`chars//4` proxy):
+
+| Arm | Overflow rate | Anchors lost | Prompt tokens |
+|---|---|---|---|
+| no-compress | **100%** | 0 | 3,602 |
+| naive-summarize | 0 | **19.0** | 1,931 |
+| a11ypilot | 0 | **0** | 2,675 |
+
+One sentence: *a modest token premium buys back every anchor and a replay handle.*
+
+### ② Policy-level divergence — compression quality becomes success rate
+
+With `ScriptedPolicy` (context-blind) all three arms tie. Swap in
+`AnchorGatePolicy` — a deterministic policy that *reads* the rendered context at a
+checkpoint — and compression quality directly decides success:
+
+| Arm | Success | Overflow | Mechanism |
+|---|---|---|---|
+| no-compress | 100% | **100%** | anchors intact but window blown |
+| naive-summarize | **0%** | 0 | `CART:` anchor summarized away → policy honestly aborts |
+| a11ypilot | 100% | 0 | anchor whitelist keeps state visible |
+
+Reproduce: `uv run a11ypilot experiment`
+
+### ③ Live LLM suite — first real-model numbers (n=8)
+
+`LLMPolicy` (structured JSON actions over a fixed primitive set, temperature=0)
+driving all three arms on
+`nemotron-3-ultra-free` via a free OpenAI-compatible endpoint, across a curated
+8-task subset covering all seven task categories:
+
+| Arm | Success | Avg steps | Overflow | Anchors lost | Summary calls |
+|---|---|---|---|---|---|
+| no-compress | 25% (2/8) | 9.4 | **25%** | 0 | 0 |
+| naive-summarize | 25% (2/8) | 9.5 | 0 | **6.4** | 0.4 |
+| a11ypilot | **38%** (3/8) | 10.1 | 0 | 0 | 0 |
+
+This round produced the first *live* evidence for both cost mechanisms:
+verbatim history hit the budget ceiling (overflow 25%), and naive summaries
+evaporated 13–22 anchor lines on the episodes where they triggered.
+
+> **Read this before citing these numbers.** n=8 with a one-task margin is not a
+> causal result. Residual failures are dominated by model capability (multi-constraint
+> acceptance criteria fail in all three arms alike); one endpoint-error episode is
+> counted as a failure rather than dropped; numbers are bound to prompt version v2.
+> The honest current claim is directional consistency plus mechanism evidence —
+> nothing stronger.
+
+Reproduce: `A11YPILOT_API_KEY=… uv run a11ypilot experiment --live --tasks 8`
+(free tier only; disk-cached responses make re-runs essentially free)
+
+## How it works
+
+```mermaid
+flowchart TD
+    tasks["tasks.py — goal / gold plan / fail_once injection / accept assertion"] --> harness
+    harness["harness.py — arm → compressor factory (same protocol, same budget)"] --> loop
+
+    subgraph loop ["loop.run_task — planner/executor main loop"]
+        policy["policy.next_action(context)<br/>compression quality enters the decision here"] --> ground["resolve_and_execute()<br/>accessible name → [ref=eN] grounding"]
+        ground --> browser["Browser — dual track:<br/>FakeBrowser ⇄ PlaywrightBrowser"]
+        browser --> obs["observation<br/>(snapshot / ERROR: …)"]
+        obs --> ingest["mem.ingest(step, kind, text)"]
+        ingest -- "error" --> retry["retry state machine<br/>dom_diff → re-grounding → same intent, max 2 retries"]
+        ingest -- "success" --> render["mem.render() = next step's context<br/>+ prompt-token accounting"]
+    end
+
+    render --> policy
+    retry --> policy
+    render --> gate{"rendered > budget<br/>or truncated?"}
+    gate -- "yes" --> ovf["overflow flag (per episode)"]
 ```
 
-demo 六幕：① aria snapshot 解析与 grounding → ② 失败恢复状态机（注入一次性故障，
-报错→diff→重 grounding→重试） → ③ ★ 压缩器渲染结果与 retrieve 句柄 →
-④ **三方对比表**（canonical 15 步任务 × 每臂 3 重复）→ ⑤ WebJudge 裁判管线 →
-⑥ ★ 失败经验库（自动归档 + BM25/embedding 检索对比表）。
+### The compressor's three mechanisms (vs. generic compaction)
 
-更多命令：
+1. **Anchor whitelist** — lines prefixed `URL:`, `CART:`, `FORM:`, `ERROR:` are never
+   compressed. Task-critical state survives arbitrary summarization pressure.
+2. **Two-level hash-based dedup** — identical snapshots collapse into `[dup×N obs-xxxx]`.
+   Generic compaction pays full price again for every detour and refresh; here repeats
+   cost one line.
+3. **Retrieval handles** — compressed originals stay addressable as `obs-<sha8>` and can
+   be explicitly `retrieve`d. Compression never means irreversible loss.
+
+Plus a structured **failure knowledge base** (`failure_kb.py`): FTS5/BM25 and a stdlib
+hashing embedder index `(task, error text, fix)` triples in parallel retrieval paths;
+the loop archives experiences automatically on retry-success and give-up. Both paths
+score 12/12 @hit-3 on the demo's evaluation set.
+
+### Dual-track execution
+
+`FakeBrowser` (deterministic site-graph replay, the default test path) and
+`PlaywrightBrowser` (real Chromium over a local `file://` storefront in
+`examples/shop/`) implement one frozen `Browser` protocol — switching to the real
+browser touches only the executor layer; the loop, harness, and metrics don't move.
+
+## Quickstart
 
 ```bash
-uv run a11ypilot report                    # 25 任务套件 × bootstrap CI → report.html
-uv run a11ypilot experiment                # 分化实验（离线确定性版）
-uv run a11ypilot experiment --live         # 同上，走免费端点真模型（需 key）
-uv run a11ypilot experiment --live --tasks 8   # 套件级：8 任务子集 ×3 臂 → report-live.html
-uv run playwright install chromium         # 真浏览器冒烟的一次性准备
-uv run pytest -q -m real_browser           # 真浏览器冒烟（15 步任务 file:// 店面跑通）
+git clone https://github.com/EthyleneC2H4/a11ypilot.git
+cd a11ypilot
+uv sync                    # Python ≥ 3.11, src layout, uv.lock checked in
+
+uv run pytest -q           # offline deterministic tests (real-browser marked tests excluded)
+uv run a11ypilot demo      # six-act demo — exit code 0 means pass
 ```
 
-## 招牌实验：压缩器三方对比（W3-4 完整版的设计骨架）
+The six acts: aria-snapshot perception → failure-recovery state machine → compressor
+render + retrieve handles → ★ three-arm comparison table → WebJudge pipeline →
+★ failure-KB retrieval comparison.
 
-同一 15 步下单任务、同一收紧预算（450 tok 代理口径），三个配置臂：
+## CLI
 
-| 配置臂 | 溢出率 | 锚点丢失 | prompt 成本 | 一句话 |
-|---|---|---|---|---|
-| no-compress（逐字历史） | **100%** | 0 | 最高 | 长程必撞窗口上限 |
-| naive-summarize（browser-use 式阈值摘要） | 0 | **>0** | 最低 | 最省但关键状态蒸发 |
-| a11ypilot（本仓库） | 0 | **0** | 中间 | 用少量 token 溢价买回锚点+句柄 |
+| Command | What it does |
+|---|---|
+| `uv run a11ypilot demo` | six-act offline demo, EXIT 0 = pass |
+| `uv run a11ypilot task --arm a11ypilot` | single-task trace + compression stats |
+| `uv run a11ypilot report` | 25-task suite × bootstrap CI → `report.html` |
+| `uv run a11ypilot experiment` | AnchorGatePolicy divergence table (offline, deterministic) |
+| `uv run a11ypilot experiment --live` | same comparison on a real free-tier model (needs key) |
+| `uv run a11ypilot experiment --live --tasks 8` | suite-level: 8-task subset × 3 arms |
+| `uv run a11ypilot experiment --live --full` | full 25-task suite (watch the free-tier quota) |
+| `uv run pytest -m real_browser` | real-Chromium smoke tests (one-time `playwright install chromium`) |
 
-- **溢出率形式化定义**：模型实际收到的上下文超过预算（触达窗口上限或触发截断事件）的任务占比。
-- **锚点丢失埋点**：原始历史中出现过、渲染结果中消失的 `URL:/CART:/FORM:/ERROR:` 行数——
-  这是「通用摘要会丢什么」的机器可查证据。
-- 策略层三档（诚实口径）：ScriptedPolicy 不读上下文 ⇒ 三臂成功率相同；
-  **AnchorGatePolicy 读上下文** ⇒ 分化表已出（naive 臂成功率 0%——CART 锚点被摘要
-  蒸发后策略诚实放弃；`uv run a11ypilot experiment` 可复现）；**LLMPolicy 套件级
-  真模型数字已出**（2026-08-26，nemotron-3-ultra-free 免费档，8 任务子集 ×3 臂）：
-  a11ypilot 臂 **38%**（3/8）vs 逐字/naive 各 **25%**（2/8）；no-compress 溢出率
-  首现 25%，naive 锚点丢失均值 6.4（摘要触发回合单次丢 13–22 条锚线——蒸发机制
-  首次实测）。方向与假设一致但 n=8 差 1 个任务、不足以下因果结论；残余失败以
-  多约束验收下的模型能力为主（三臂齐挂）。复现：`uv run a11ypilot experiment
-  --live --tasks 8`（prompt v2 口径：输出纪律硬化 + max_tokens=1024，数字随
-  prompt 版本绑定）。
-  token 口径 = chars//4 代理，诚实标注（重试步不计入 prompt
-  token，重试成本由 llm_calls 埋点另计）；bootstrap CI 已内建。
-
-## 压缩器的三条机制级差异（对 browser-use 内置 compaction）
-
-1. **两级哈希内容寻址去重**：同文本快照折叠为一行 `[dup×N obs-xxxx]`——compaction 是
-   全量 LLM 摘要，没有去重语义，绕路/刷新页面产生的重复观察全部照付 token。
-2. **FTS5/BM25 失败经验结构化检索**（`failure_kb.py`）：mem0 是通用记忆层；
-   这里是 (任务, 报错原文, 解法) 的专用索引，重试前用当前报错查历史相似失败。
-3. **可复现量化闭环**：anchors_lost / dups_collapsed / raw→rendered tokens 等埋点内建，
-   直接进评测报告——上游没有这套对比协议。
-
-信息保留三层防线（应对「压缩=丢信息」质疑）：锚点白名单永不压缩 → 被压缩原文保留
-`obs-*` 句柄可显式 retrieve → 预注册负结果预案（若长程成功率反降，报告转为
-成本-性能前沿分析，负结果仍是贡献）。详见 `../proposals/04-a11y-pilot.md` §4.3。
-
-## 结构
+## Repository layout
 
 ```
 src/a11ypilot/
-├── obs.py               # aria snapshot 解析 / ref grounding / dom_diff
-├── browser.py           # ★ Browser 协议（Fake 与 Playwright 双实现的契约）
-├── fake_browser.py      # 确定性站点图回放（Playwright 替身，接口对齐）
-├── playwright_browser.py# 真浏览器 executor（ref 注入适配层）
-├── compressor.py        # ★ HistoryCompressor + 对照臂（含 LLM 摘要选项）
-├── failure_kb.py        # FTS5/BM25 + HashingEmbedder 双检索 + 命中率对比
-├── loop.py              # 五原语动作空间 + 重试状态机 + run_task（kb 自动归档钩子）
-├── policy.py            # Policy 协议 + LLMPolicy + AnchorGatePolicy（分化演示）
-├── provider.py          # OpenAI-compatible 免费端点客户端（stdlib、缓存、退避）
-├── tasks.py             # 25 任务套件（goal/gold 计划/fail_once/验收断言）
-├── harness.py           # canonical 三方对比 + run_suite（bootstrap CI）
-├── report.py            # 静态 HTML 报告页（主表/热力图/失败附录）
-├── webjudge.py          # WebJudge（Mock 词表 + RealWebJudge 免费端点版）
-└── cli.py               # task / demo / report / experiment
+├── obs.py                # aria-snapshot parsing / ref grounding / dom_diff
+├── browser.py            # ★ frozen Browser protocol (Fake ⇄ Playwright contract)
+├── fake_browser.py       # deterministic site-graph replay
+├── playwright_browser.py # real-browser executor (ref-injection adapter)
+├── compressor.py         # ★ HistoryCompressor + both control arms
+├── failure_kb.py         # FTS5/BM25 + hashing embedder, auto-archival hooks
+├── loop.py               # five primitives + retry state machine + run_task
+├── policy.py             # Policy protocol + LLMPolicy + AnchorGatePolicy
+├── provider.py           # OpenAI-compatible free-endpoint client (stdlib urllib, cache, backoff)
+├── tasks.py              # 25-task suite (goal / gold plan / fail_once / accept)
+├── harness.py            # canonical comparison + run_suite + evaluate_llm_suite
+├── report.py             # static HTML report page
+├── webjudge.py           # WebJudge (mock vocab + real-model judge slot)
+└── cli.py                # task / demo / report / experiment
+examples/shop/            # local file:// storefront the real browser drives
+tests/                    # offline deterministic suite + real-browser smoke set
 ```
 
-## 路线图
+## Methodology & honesty discipline
 
-Phase A–D 已完成（真浏览器双轨、LLMPolicy 管线与离线分化实验、25 任务套件 +
-CI 报告页、经验库双检索与自动归档）。当前待办：配置 `A11YPILOT_API_KEY` 后跑
-`experiment --live` 真模型分化数据；WebArena 自托管（Phase E）需批准云主机后执行。
-详见 `ROADMAP.md`。
+<details>
+<summary><b>The measurement rules this repo holds itself to</b></summary>
 
-## 成本纪律
+- **Overflow has one definition**: rendered context exceeds budget *or* truncation
+  flagged. Nothing else counts; nothing else is reported.
+- **Tokens are a proxy**: everything labeled "tokens" is `chars//4`. Stated everywhere
+  it matters, never dressed up as real tokenizer output.
+- **Retry costs are tracked separately**: retry steps don't render/count into
+  `prompt_tokens`; the real API cost of retries under `LLMPolicy` surfaces through
+  `llm_calls` instrumentation, split by policy-layer vs. summarizer-layer calls.
+- **Bootstrap CIs degenerate under deterministic policies** (zero variance) and are
+  reported as such — never packaged as significance.
+- **Mock boundaries are enumerated**, not hidden: FakeBrowser is a site-graph replay;
+  ScriptedPolicy doesn't read context; the mock judge stays for offline tests.
+- **Free resources only**: no paid APIs, ever. Real-model runs go through free tiers
+  (default: NVIDIA-hosted Nemotron endpoint; env-overridable to equivalent
+  user-approved free endpoints). Keys enter only via environment variables; responses
+  are disk-cached so re-runs don't burn quota.
 
-一切演示离线可跑；真实模型调用只走免费节点（NVIDIA 托管 Nemotron 端点，
-key 经环境变量注入）——禁止任何付费 API。经用户明确提供的等价免费端点亦可用
-（2026-08-26 起实测：OpenCode Zen 免费档 `nemotron-3-ultra-free`，
-`A11YPILOT_BASE_URL=https://opencode.ai/zen/v1` + `A11YPILOT_MODEL` 覆盖即可；
-响应磁盘缓存默认开启，重跑不重复消耗额度）。见工作区根 README。
+</details>
+
+## Project documents
+
+Internal docs are written in Chinese (the working language of this repo):
+
+- [`AGENTS.md`](AGENTS.md) — engineering invariants & conventions
+- [`ROADMAP.md`](ROADMAP.md) — phase plan, hard constraints (§2), known-defect ledger (§8)
+- [`CLAUDE.md`](CLAUDE.md) — guidance for AI coding assistants working in this repo
+
+## Status
+
+Phase A–D complete (dual-track execution, LLMPolicy pipeline + offline divergence,
+25-task suite with CI reporting, dual-retrieval failure KB). Current frontier:
+suite-level live-model evaluation (first n=8 numbers above), variance expansion,
+and WebArena subset for external validity.
