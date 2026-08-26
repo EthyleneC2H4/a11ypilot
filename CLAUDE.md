@@ -67,7 +67,7 @@ tasks.py (goal/gold计划/fail_once/accept)
 
 ## 硬约束（不可协商，详见 ROADMAP §2）
 
-1. **免费资源红线**：禁止一切付费 API。真模型只走 NVIDIA Nemotron 免费端点，key 只从环境变量读取，任何代码路径不得硬编码。云主机租用须先获用户明确批准。
+1. **免费资源红线**：禁止一切付费 API。真模型默认走 NVIDIA Nemotron 免费端点（base_url/model 可经 `A11YPILOT_BASE_URL`/`A11YPILOT_MODEL` 覆盖为用户明确提供的等价免费端点，如 OpenCode Zen 免费档），key 只从环境变量读取，任何代码路径不得硬编码。云主机租用须先获用户明确批准。
 2. **mock-first 双轨制**：FakeBrowser 永远保留为测试替身；任何改动后 `uv run pytest -q` 全绿 + `uv run a11ypilot demo` EXIT=0 才算收工。
 3. **对照公平性**：三臂接口对齐、预算一致；naive 臂升级真模型摘要后其余臂模型调用条件必须对称（llm_calls 埋点审计）。
 4. **站点图只增不改**：既有页面元素表逐字冻结——招牌数字的存续前提。item 页无返回链接，脚本里跨页跳转一律用 `goto` 原语（写 `click:Back to search` 会触发 giveup）。

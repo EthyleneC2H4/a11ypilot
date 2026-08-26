@@ -47,8 +47,11 @@ uv run pytest -q -m real_browser           # 真浏览器冒烟（15 步任务 f
   这是「通用摘要会丢什么」的机器可查证据。
 - 策略层三档（诚实口径）：ScriptedPolicy 不读上下文 ⇒ 三臂成功率相同；
   **AnchorGatePolicy 读上下文** ⇒ 分化表已出（naive 臂成功率 0%——CART 锚点被摘要
-  蒸发后策略诚实放弃；`uv run a11ypilot experiment` 可复现）；LLMPolicy 真模型数字
-  待免费端点 key 配置。token 口径 = chars//4 代理，诚实标注（重试步不计入 prompt
+  蒸发后策略诚实放弃；`uv run a11ypilot experiment` 可复现）；**LLMPolicy 首批真模型
+  数字已出**（2026-08-26，nemotron-3-ultra-free 免费档，n=1 确定性轨迹）：
+  a11ypilot 臂 12 步完成下单，逐字/naive 臂在第 7 步迷失后放弃——样本量不足以
+  下结论，naive 摘要阈值在该短轨迹中未触发（锚点蒸发机制未被此轮检验）。
+  token 口径 = chars//4 代理，诚实标注（重试步不计入 prompt
   token，重试成本由 llm_calls 埋点另计）；bootstrap CI 已内建。
 
 ## 压缩器的三条机制级差异（对 browser-use 内置 compaction）
@@ -94,4 +97,7 @@ CI 报告页、经验库双检索与自动归档）。当前待办：配置 `A11
 ## 成本纪律
 
 一切演示离线可跑；真实模型调用只走免费节点（NVIDIA 托管 Nemotron 端点，
-key 经环境变量注入）——禁止任何付费 API。见工作区根 README。
+key 经环境变量注入）——禁止任何付费 API。经用户明确提供的等价免费端点亦可用
+（2026-08-26 起实测：OpenCode Zen 免费档 `nemotron-3-ultra-free`，
+`A11YPILOT_BASE_URL=https://opencode.ai/zen/v1` + `A11YPILOT_MODEL` 覆盖即可；
+响应磁盘缓存默认开启，重跑不重复消耗额度）。见工作区根 README。
