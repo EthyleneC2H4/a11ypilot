@@ -14,7 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 这套三方关系由哨兵测试固化（如 `test_three_arm_tradeoff_story`、`test_canonical_evaluate_numbers_unchanged`）。**任何改动不得破坏它**；哨兵红了说明你改了口径，不许靠弱化断言变绿。
 
-必读文档（按序）：`AGENTS.md`（工程规约与架构不变量）→ `ROADMAP.md`（§2 硬约束、§8 已知缺陷台账）→ `README.md`（定位与招牌数字）。仓库语言为中文：文档、代码注释、commit message 均用中文。
+必读文档（按序）：`AGENTS.md`（工程规约与架构不变量）→ `ROADMAP.md`（§2 硬约束、§8 已知缺陷台账）→ `README.md`（定位与招牌数字）。仓库语言为中文：文档、代码注释、commit message 均用中文。**例外（用户指定，2026-08-26）**：公开门面 `README.md` 默认英文，中文对映版在 `README.zh-CN.md`——两版内容须保持同步，改动任一版必须对映另一版。
 
 ## 常用命令
 
@@ -86,8 +86,8 @@ tasks.py (goal/gold计划/fail_once/accept)
 - **预算双口径**：套件实验预算 450 是 Fake 文本口径；真浏览器 aria YAML 更长，冒烟预算放大到 1200。
 - **SHOP_DIR 硬编码**（playwright_browser.py `parents[2]`）：wheel 安装场景下找不到 examples/shop（已知债 B3）。
 
-## 当前状态与待办（2026-08-25 时点）
+## 当前状态与待办（2026-08-26 时点）
 
-Phase A–D 已完成（80 离线测试 + 5 真浏览器冒烟全绿）。动手改代码前先读 `ROADMAP.md` §8 的 A/B/C 三级缺陷台账——那里列了已知技术债（naive stub 摘要不滚动、套件级 llm_calls 未透出、重试步不计 token 等），避免重复踩坑或与既定修法冲突。
+Phase A–D 已完成；套件级 LLMPolicy 真模型评测通路已建（`experiment --live --tasks N/--full`，含连续 provider_error 中止护栏）。当前门禁：94 离线测试 + 7 真浏览器冒烟全绿 + demo EXIT=0。动手改代码前先读 `ROADMAP.md` §8 的 A/B/C 三级缺陷台账——那里列了已知技术债（chromium 手动安装文档化、向量持久化未做等），避免重复踩坑或与既定修法冲突。
 
-阻塞待办（需用户动作，agent 不要自行尝试）：① 配置 `A11YPILOT_API_KEY` 后跑 `experiment --live` 补真模型分化数据；② WebArena 云主机批准（未批准只做准备）；③ judge 一致率小样本人工标注。
+阻塞待办（需用户动作，agent 不要自行尝试）：① Zen 免费档配额恢复后重跑 `--full` 全量套件（首跑因 429 污染作废，见 ROADMAP §8.1）；② WebArena 云主机批准（未批准只做准备）；③ judge 一致率小样本人工标注。

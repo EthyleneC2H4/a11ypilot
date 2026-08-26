@@ -111,7 +111,9 @@ pytest 默认路径不变绿（80 passed, 5 deselected）。
 
 ### Phase D：失败经验库升级——✅ 已完成
 - [x] 本地免费 embedding：HashingEmbedder（char 3-gram 哈希向量，stdlib 零下载确定性）
-  并行于 BM25：compare_methods 同查询集命中率对比（demo 实测 embedding 100% vs bm25 75% @hit3）
+  并行于 BM25：compare_methods 同查询集命中率对比
+  （历史实测 embedding 100% vs bm25 75% @hit3；注：C2 扩评测集至 12 条后两路均
+  12/12——当前口径以 demo 第⑥幕输出与 test_phase_d 断言为准）
 - [x] 经验库写入时机自动化：run_task(kb=…) 在重试成功 / giveup 时归档 (任务, 报错原文, 解法) 三元组
 **DoD 达成**：检索质量对比小表进 demo 第⑥幕；经验库在重试中的实际命中演示。
 **方案改进记录**：fastembed 因 ONNX 模型需首次联网下载违反离线红线，降为可选插槽
