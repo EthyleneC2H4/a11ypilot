@@ -23,7 +23,9 @@ ACTION_SYSTEM = """你是浏览器 Agent 的决策器。根据任务目标与当
 - click 的 arg 必须是观察中出现的可交互元素的可访问名（如 "Add to cart"）；
 - type 需要同时给 arg（文本框名）和 text（要输入的内容）；
 - 任务目标已达成才允许 done；无法继续时用 fail。
-不要输出解释，不要输出多余字段。"""
+输出纪律：回复的第一个字符必须是 { ，最后一个字符必须是 } 。禁止输出任何
+解释、思考过程或 markdown 代码块——违反即判定动作失败。
+不要输出多余字段。"""
 
 
 class Policy(Protocol):
@@ -126,10 +128,11 @@ class LLMPolicy:
         try:
             raw = self.provider.complete(
                 ACTION_SYSTEM, user + self._history_tail(), temperature=0.0,
-                # 推理型模型（如 nemotron-3-ultra）的思维链走独立字段，正文只含
-                # 最终 JSON；但预算过小（128）会在思维链中途截断导致正文为空。
-                # 512 实测足够（免费端点无成本约束），且比更大值更快收敛。
-                max_tokens=512,
+                # 推理型模型（如 nemotron-3-ultra）：思维链走独立字段、正文只含
+                # 最终 JSON，但套件级中文长目标下思维链显著变长——512 会截断在
+                # 思维链中途致正文零 JSON（2026-08-26 套件冒烟实测），1024 实证
+                # 恢复多数回合的格式遵循；免费端点无成本约束，余量换稳健。
+                max_tokens=1024,
             )
         except Exception as exc:           # 端点故障 → 走 fail 原语而非崩溃
             self.llm_calls += 1
