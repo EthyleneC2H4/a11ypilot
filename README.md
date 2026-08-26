@@ -28,6 +28,7 @@ demo 六幕：① aria snapshot 解析与 grounding → ② 失败恢复状态�
 uv run a11ypilot report                    # 25 任务套件 × bootstrap CI → report.html
 uv run a11ypilot experiment                # 分化实验（离线确定性版）
 uv run a11ypilot experiment --live         # 同上，走免费端点真模型（需 key）
+uv run a11ypilot experiment --live --tasks 8   # 套件级：8 任务子集 ×3 臂 → report-live.html
 uv run playwright install chromium         # 真浏览器冒烟的一次性准备
 uv run pytest -q -m real_browser           # 真浏览器冒烟（15 步任务 file:// 店面跑通）
 ```
@@ -47,10 +48,14 @@ uv run pytest -q -m real_browser           # 真浏览器冒烟（15 步任务 f
   这是「通用摘要会丢什么」的机器可查证据。
 - 策略层三档（诚实口径）：ScriptedPolicy 不读上下文 ⇒ 三臂成功率相同；
   **AnchorGatePolicy 读上下文** ⇒ 分化表已出（naive 臂成功率 0%——CART 锚点被摘要
-  蒸发后策略诚实放弃；`uv run a11ypilot experiment` 可复现）；**LLMPolicy 首批真模型
-  数字已出**（2026-08-26，nemotron-3-ultra-free 免费档，n=1 确定性轨迹）：
-  a11ypilot 臂 12 步完成下单，逐字/naive 臂在第 7 步迷失后放弃——样本量不足以
-  下结论，naive 摘要阈值在该短轨迹中未触发（锚点蒸发机制未被此轮检验）。
+  蒸发后策略诚实放弃；`uv run a11ypilot experiment` 可复现）；**LLMPolicy 套件级
+  真模型数字已出**（2026-08-26，nemotron-3-ultra-free 免费档，8 任务子集 ×3 臂）：
+  a11ypilot 臂 **38%**（3/8）vs 逐字/naive 各 **25%**（2/8）；no-compress 溢出率
+  首现 25%，naive 锚点丢失均值 6.4（摘要触发回合单次丢 13–22 条锚线——蒸发机制
+  首次实测）。方向与假设一致但 n=8 差 1 个任务、不足以下因果结论；残余失败以
+  多约束验收下的模型能力为主（三臂齐挂）。复现：`uv run a11ypilot experiment
+  --live --tasks 8`（prompt v2 口径：输出纪律硬化 + max_tokens=1024，数字随
+  prompt 版本绑定）。
   token 口径 = chars//4 代理，诚实标注（重试步不计入 prompt
   token，重试成本由 llm_calls 埋点另计）；bootstrap CI 已内建。
 

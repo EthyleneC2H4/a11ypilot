@@ -20,3 +20,6 @@ runs/
 .idea/
 .vscode/
 .DS_Store
+
+# 报告页产物（可复现，不入库）
+report*.html
