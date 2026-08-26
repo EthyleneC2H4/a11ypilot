@@ -191,14 +191,17 @@ def experiment(
         0, "--tasks",
         help="套件级任务数（--live 时生效）：0=canonical 单任务，N=live 子集前 N 个",
     ),
+    full: bool = typer.Option(
+        False, "--full", help="全套 25 任务套件级评测（--live 时生效；优先于 --tasks）",
+    ),
     out: str = typer.Option("report-live.html", help="套件级模式的 HTML 报告路径"),
 ) -> None:
     """三方分化实验：离线确定性版（默认）或免费端点真模型版（--live）。"""
     from .harness import evaluate_divergence
 
     if not live:
-        if tasks_n > 0:
-            console.print("[yellow]--tasks 仅在 --live 下生效，已忽略。[/yellow]")
+        if tasks_n > 0 or full:
+            console.print("[yellow]--tasks/--full 仅在 --live 下生效，已忽略。[/yellow]")
         console.rule("[bold]分化实验（AnchorGatePolicy 离线确定性版）[/bold]")
         table = Table(show_lines=False)
         for col in ("配置臂", "成功率", "平均步数", "溢出率", "锚点丢失"):
@@ -225,11 +228,15 @@ def experiment(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=2)
 
-    if tasks_n > 0:
+    if tasks_n > 0 or full:
         from .harness import evaluate_llm_suite, live_suite_tasks
         from .report import build_html_report
 
-        subset = live_suite_tasks()[:max(tasks_n, 0)]
+        if full:
+            from .tasks import suite_tasks
+            subset = suite_tasks()          # 全套 25 任务（含弱验收 navigation 两任务，C3 已知债）
+        else:
+            subset = live_suite_tasks()[:max(tasks_n, 0)]
         console.rule(f"[bold]LLMPolicy 套件级三方对比（{provider.model}，"
                      f"{len(subset)} 任务 × 3 臂 × {repeats} 重复）[/bold]")
         sr = evaluate_llm_suite(provider, tasks=subset, repeats=repeats)
