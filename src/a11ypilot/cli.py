@@ -187,11 +187,18 @@ def report(
 def experiment(
     live: bool = typer.Option(False, help="调用真实免费端点（需 A11YPILOT_API_KEY）"),
     repeats: int = typer.Option(3, help="每臂重复次数"),
+    tasks_n: int = typer.Option(
+        0, "--tasks",
+        help="套件级任务数（--live 时生效）：0=canonical 单任务，N=live 子集前 N 个",
+    ),
+    out: str = typer.Option("report-live.html", help="套件级模式的 HTML 报告路径"),
 ) -> None:
     """三方分化实验：离线确定性版（默认）或免费端点真模型版（--live）。"""
     from .harness import evaluate_divergence
 
     if not live:
+        if tasks_n > 0:
+            console.print("[yellow]--tasks 仅在 --live 下生效，已忽略。[/yellow]")
         console.rule("[bold]分化实验（AnchorGatePolicy 离线确定性版）[/bold]")
         table = Table(show_lines=False)
         for col in ("配置臂", "成功率", "平均步数", "溢出率", "锚点丢失"):
@@ -217,6 +224,60 @@ def experiment(
     except Exception as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=2)
+
+    if tasks_n > 0:
+        from .harness import evaluate_llm_suite, live_suite_tasks
+        from .report import build_html_report
+
+        subset = live_suite_tasks()[:max(tasks_n, 0)]
+        console.rule(f"[bold]LLMPolicy 套件级三方对比（{provider.model}，"
+                     f"{len(subset)} 任务 × 3 臂 × {repeats} 重复）[/bold]")
+        sr = evaluate_llm_suite(provider, tasks=subset, repeats=repeats)
+        table = Table(show_lines=False)
+        for col in ("配置臂", "成功率", "平均步数", "溢出率", "锚点丢失",
+                    "策略LLM", "摘要LLM"):
+            table.add_column(col)
+        for r in sr.arms:
+            llm_col = "—" if r.avg_llm_calls is None else f"{r.avg_llm_calls:.1f}"
+            sum_col = ("—" if r.avg_summary_llm_calls is None
+                       else f"{r.avg_summary_llm_calls:.1f}")
+            table.add_row(
+                r.arm, f"{r.success_rate:.0%}", f"{r.avg_steps:.1f}",
+                f"{r.overflow_rate:.0%}", f"{r.avg_anchors_lost:.1f}",
+                llm_col, sum_col,
+            )
+        console.print(table)
+
+        grid = Table(show_lines=False, title="分任务成败（✓/✗ × 每臂重复）")
+        grid.add_column("任务")
+        for arm in ARMS:
+            grid.add_column(arm)
+        for t in subset:
+            row = [t.name]
+            for arm in ARMS:
+                marks = "".join(
+                    "✓" if r.success else "✗"
+                    for r in sr.records_for(arm) if r.task == t.name
+                )
+                row.append(marks or "—")
+            grid.add_row(*row)
+        console.print(grid)
+
+        pe = sum(1 for r in sr.records if "provider_error" in r.traces_summary)
+        console.print(
+            f"[dim]LLM 调用 {provider.stats.calls} 次"
+            f"（缓存命中 {provider.stats.cache_hits}，重试 {provider.stats.retries}，"
+            f"端点错误 {len(provider.stats.errors)}）；"
+            f"fail:provider_error 回合 {pe} 个——计入失败、不剔除。"
+            f"n={len(subset) * repeats} 任务/臂，样本量有限，不下因果结论。[/dim]"
+        )
+        Path(out).write_text(
+            build_html_report(sr, title="A11yPilot LLMPolicy 套件级真模型报告"),
+            encoding="utf-8",
+        )
+        console.print(f"报告已写入 [bold]{out}[/bold]")
+        return
+
     console.rule(f"[bold]LLMPolicy 三方对比（{provider.model} @ 免费端点）[/bold]")
     table = Table(show_lines=False)
     for col in ("配置臂", "成功率", "平均步数", "溢出率", "锚点丢失",

@@ -206,8 +206,21 @@ def run_suite(
                     )
                 )
 
+    return SuiteReport(
+        arms=_suite_arm_reports(records, seed), records=records, budget=budget,
+        repeats=repeats, n_tasks=len(the_tasks), seed=seed,
+    )
+
+
+def _suite_arm_reports(records: list[EpisodeRecord], seed: int) -> list[ArmReport]:
+    """records → 臂级报告。run_suite / evaluate_llm_suite 共用聚合口径。
+
+    每臂 bootstrap 种子用稳定索引偏移——勿用 hash(arm)：Python 字符串哈希
+    跨进程随机化，方差非零时 CI 将不可复现（离线哨兵因零方差未拦住该潜伏
+    缺陷，套件级真模型评测一有方差即暴露）。
+    """
     arms: list[ArmReport] = []
-    for arm in ARMS:
+    for i, arm in enumerate(ARMS):
         recs = [r for r in records if r.arm == arm]
         n = len(recs)
         succ_vals = [1.0 if r.success else 0.0 for r in recs]
@@ -220,18 +233,15 @@ def run_suite(
                 avg_prompt_tokens=int(sum(r.prompt_tokens for r in recs) / n),
                 overflow_rate=sum(ovf_vals) / n,
                 avg_anchors_lost=sum(r.anchors_lost for r in recs) / n,
-                success_ci=bootstrap_ci(succ_vals, seed=seed + hash(arm) % 1000),
-                overflow_ci=bootstrap_ci(ovf_vals, seed=seed + 500 + hash(arm) % 1000),
+                success_ci=bootstrap_ci(succ_vals, seed=seed + i * 137),
+                overflow_ci=bootstrap_ci(ovf_vals, seed=seed + 500 + i * 137),
                 avg_llm_calls=sum(r.llm_calls for r in recs) / n if n else None,
                 avg_summary_llm_calls=(
                     sum(r.summary_llm_calls for r in recs) / n if n else None
                 ),
             )
         )
-    return SuiteReport(
-        arms=arms, records=records, budget=budget, repeats=repeats,
-        n_tasks=len(the_tasks), seed=seed,
-    )
+    return arms
 
 
 # ---- Phase B：上下文读取策略下的三方分化（离线确定性）----
@@ -328,3 +338,75 @@ def evaluate_llm(provider, repeats: int = 1, budget: int = BUDGET_TOKENS) -> lis
             )
         reports.append(_arm_report(arm, episodes))
     return reports
+
+
+# ---- v1.0-② 扩样本量：LLMPolicy 套件级真模型评测 ----
+
+def live_suite_tasks() -> list:
+    """真模型套件评测的代表性子集（八任务覆盖七类，控免费端点额度）。
+
+    选择原则：每类至少一个代表 + 难度梯度（双物品合并、双重故障注入、
+    登录→心愿单全链路）；navigation 选 deep-navigation-tour——其 accept
+    断言最强（终点须无副作用），不是恒真弱验收。
+    全套 25 任务 ×3 臂 ≈ 数百次端点调用；先以本子集出数，扩全量是后续选项。
+    """
+    from .tasks import TASKS
+
+    names = (
+        "long-checkout-15",         # purchase：canonical 同款（含故障恢复）
+        "two-item-cart",            # purchase：双物品合并下单
+        "deep-navigation-tour",     # navigation：无副作用强验收
+        "filter-budget-buy",        # filter：筛选后购买
+        "login-wishlist-checkout",  # form：登录→心愿单→结算全链路
+        "wishlist-to-cart-buy",     # wishlist：一键移入购物车后下单
+        "recover-two-failures",     # error-recovery：两个元素各注一次故障
+        "order-history-verify",     # post-purchase：下单后订单核验
+    )
+    return [TASKS[n] for n in names]
+
+
+def evaluate_llm_suite(
+    provider,
+    tasks: list | None = None,
+    budget: int = BUDGET_TOKENS,
+    repeats: int = 1,
+    seed: int = DEFAULT_SEED,
+) -> SuiteReport:
+    """LLMPolicy 套件级三方对比（v1.0-② 扩样本量通路）。
+
+    与 run_suite（ScriptedPolicy）共用 EpisodeRecord/SuiteReport/bootstrap CI
+    聚合与 report.py 渲染管线；差异仅两处：策略层换 LLMPolicy（读压缩后上下文
+    决策），naive 臂经 make_naive_llm_arm 升级真 LLM 摘要。对照公平性同
+    evaluate_llm：三臂共享同一 provider 实例（同模型同参数）。
+
+    端点故障语义（诚实口径）：provider 重试耗尽抛 ProviderError → LLMPolicy
+    转 fail:provider_error → 计为该回合失败、不剔除；端点健康度经
+    provider.stats.errors/retries 单独审计，与任务成败分开读。
+    """
+    the_tasks = tasks if tasks is not None else live_suite_tasks()
+    records: list[EpisodeRecord] = []
+    for t in the_tasks:
+        for arm in ARMS:
+            factory = (make_naive_llm_arm(provider, budget)
+                       if arm == "naive-summarize" else make_arm(arm, budget))
+            for _rep in range(repeats):
+                state = BrowserState(fail_once=set(t.fail_once))
+                browser = FakeBrowser(state)
+                res = run_task(browser, LLMPolicy(provider), task_name=t.name,
+                               budget_tokens=budget, compressor=factory(),
+                               goal=t.goal, accept=t.accepts)
+                tail = " > ".join(x.action.split(" (")[0] for x in res.traces[-4:])
+                records.append(
+                    EpisodeRecord(
+                        task=t.name, arm=arm, category=t.category,
+                        success=res.success, steps=res.steps,
+                        prompt_tokens=res.prompt_tokens, overflow=res.overflow,
+                        anchors_lost=res.anchors_lost, llm_calls=res.llm_calls,
+                        summary_llm_calls=res.summary_llm_calls,
+                        traces_summary=tail,
+                    )
+                )
+    return SuiteReport(
+        arms=_suite_arm_reports(records, seed), records=records, budget=budget,
+        repeats=repeats, n_tasks=len(the_tasks), seed=seed,
+    )

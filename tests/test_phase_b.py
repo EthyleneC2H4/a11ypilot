@@ -247,3 +247,68 @@ def test_evaluate_llm_plumbing_with_fake_provider():
     # A2 闭环：摘要调用列同表透出；fail 原语首步即终止 ⇒ 摘要未触发恒 0（诚实呈现）
     assert all(r.avg_summary_llm_calls is not None
                and r.avg_summary_llm_calls == 0.0 for r in reports)
+
+
+# ---- 套件级 LLMPolicy 评测（v1.0-② 扩样本量通路）----
+
+def test_evaluate_llm_suite_structure_and_counters():
+    """套件级评测管线：记录数 = 任务×臂×重复；llm_calls 分列透出；accept 生效。
+
+    stub 恒答 done JSON ⇒ 每回合恰 1 次策略调用即终局；成败由任务 accept
+    断言决定（一真一假两条路径都覆盖）。与 run_suite 共用 SuiteReport 聚合，
+    report.py 可直接渲染。
+    """
+    from a11ypilot.harness import evaluate_llm_suite
+    from a11ypilot.tasks import Task
+
+    ok = Task("t-ok", "purchase", "目标A", ["done"], lambda st: True)
+    bad = Task("t-bad", "filter", "目标B", ["done"], lambda st: False)
+    sr = evaluate_llm_suite(
+        FakeProvider(rule=lambda s, u: '{"action": "done"}'),
+        tasks=[ok, bad], budget=450, repeats=2,
+    )
+    assert sr.n_tasks == 2
+    assert len(sr.records) == 2 * 3 * 2
+    for rep in sr.arms:
+        assert rep.avg_llm_calls == 1.0           # 每回合一次策略调用
+        assert rep.avg_summary_llm_calls == 0.0   # 首步终局 ⇒ 摘要未触发
+        assert rep.success_ci is not None         # bootstrap CI 管线接通
+    succ = {(r.arm, r.task): r.success for r in sr.records}
+    assert all(v for (_, t), v in succ.items() if t == "t-ok")
+    assert not any(v for (_, t), v in succ.items() if t == "t-bad")
+
+
+def test_evaluate_llm_suite_naive_arm_triggers_real_summarizer():
+    """小预算下 naive 臂摘要真实触发：summary_llm_calls > 0 且仅 naive 臂非零。
+
+    stub 规则：摘要系统提示（含「压缩」）回固定要点文本，其余回 goto:search
+    ——主环 60 步上限内持续产生观察，迫使 NaiveLLMSummarizer 越过阈值触发
+    summarize_fn（此前该通路只在单任务 evaluate_llm 有管道测试、无触发证明）。
+    """
+    from a11ypilot.harness import evaluate_llm_suite
+    from a11ypilot.tasks import Task
+
+    def rule(system, user):
+        return ("要点摘要" if "压缩" in system
+                else '{"action": "goto", "arg": "search"}')
+
+    t = Task("t-long", "purchase", "持续导航直到上限", ["goto:search"])
+    sr = evaluate_llm_suite(FakeProvider(rule=rule), tasks=[t], budget=50)
+    by_arm = {r.arm: r.avg_summary_llm_calls for r in sr.arms}
+    assert by_arm["naive-summarize"] > 0
+    assert by_arm["a11ypilot"] == 0.0             # 锚定+去重零模型调用
+    assert by_arm["no-compress"] == 0.0
+    # 小预算下逐字臂必然溢出——溢出口径在套件路径同样成立
+    ovf = {r.arm: r.overflow_rate for r in sr.arms}
+    assert ovf["no-compress"] == 1.0
+
+
+def test_live_suite_tasks_covers_all_categories():
+    """live 子集覆盖任务集全部七个类别（代表性子集的底线契约）。"""
+    from a11ypilot.harness import live_suite_tasks
+
+    subset = live_suite_tasks()
+    assert len(subset) == 8
+    cats = {t.category for t in subset}
+    assert cats == {"purchase", "navigation", "filter", "form",
+                    "wishlist", "error-recovery", "post-purchase"}
