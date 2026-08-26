@@ -312,3 +312,56 @@ def test_live_suite_tasks_covers_all_categories():
     cats = {t.category for t in subset}
     assert cats == {"purchase", "navigation", "filter", "form",
                     "wishlist", "error-recovery", "post-purchase"}
+
+
+# ---- 套件级端点故障护栏（2026-08-26 429 配额事故的固化）----
+
+def test_evaluate_llm_suite_aborts_on_consecutive_provider_errors():
+    """连续 3 回合 provider_error ⇒ EndpointUnavailable 立即中止。
+
+    2026-08-26 全量首跑实测：429 配额打满后 52/75 回合成废数据还烧了半小时
+    额度——护栏语义：streak 达限即抛，已完成记录不返回（结果无效勿引用）。
+    """
+    import pytest as _pytest
+
+    from a11ypilot.harness import EndpointUnavailable, evaluate_llm_suite
+    from a11ypilot.provider import ProviderError
+    from a11ypilot.tasks import Task
+
+    class DeadProvider(FakeProvider):
+        def complete(self, system, user, temperature=0.0, max_tokens=512):
+            raise ProviderError("HTTPError 429: Too Many Requests")
+
+    tasks = [Task(f"t{i}", "purchase", f"目标{i}", ["done"]) for i in range(3)]
+    with _pytest.raises(EndpointUnavailable, match="provider_error"):
+        evaluate_llm_suite(DeadProvider(), tasks=tasks, budget=450)
+
+
+def test_evaluate_llm_suite_isolated_provider_error_does_not_abort():
+    """孤立的单回合 provider_error 不触发中止，照旧诚实计入失败。
+
+    注：streak 按记录序列计、跨任务边界——单任务三臂齐挂（记录连续）就该
+    中止，因为 provider_error 只能来自端点层异常（每回合背后是 5 次 HTTP
+    重试全灭），与任务难度无关。
+    """
+    from a11ypilot.harness import evaluate_llm_suite
+    from a11ypilot.provider import FakeProvider, ProviderError
+    from a11ypilot.tasks import Task
+
+    class FlakyProvider(FakeProvider):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def complete(self, system, user, temperature=0.0, max_tokens=512):
+            self.calls += 1
+            if self.calls == 2:             # 仅第 2 个回合的调用故障
+                raise ProviderError("HTTPError 500")
+            return '{"action": "done"}'
+
+    a = Task("t-a", "purchase", "目标A", ["done"], lambda st: True)
+    b = Task("t-b", "filter", "目标B", ["done"], lambda st: True)
+    sr = evaluate_llm_suite(FlakyProvider(), tasks=[a, b], budget=450)
+    assert sr.n_tasks == 2                  # 跑完全程未中止
+    bad = [r for r in sr.records if "provider_error" in r.traces_summary]
+    assert len(bad) == 1 and not bad[0].success

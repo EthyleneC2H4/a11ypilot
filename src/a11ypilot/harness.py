@@ -365,6 +365,13 @@ def live_suite_tasks() -> list:
     return [TASKS[n] for n in names]
 
 
+class EndpointUnavailable(RuntimeError):
+    """连续多回合 provider_error——端点不可用/配额耗尽，继续跑只会产废数据。"""
+
+
+PROVIDER_ERROR_STREAK_LIMIT = 3   # 连续 N 个回合 provider_error 即中止套件
+
+
 def evaluate_llm_suite(
     provider,
     tasks: list | None = None,
@@ -380,11 +387,15 @@ def evaluate_llm_suite(
     evaluate_llm：三臂共享同一 provider 实例（同模型同参数）。
 
     端点故障语义（诚实口径）：provider 重试耗尽抛 ProviderError → LLMPolicy
-    转 fail:provider_error → 计为该回合失败、不剔除；端点健康度经
-    provider.stats.errors/retries 单独审计，与任务成败分开读。
+    转 fail:provider_error → 计为该回合失败、不剔除；但连续
+    PROVIDER_ERROR_STREAK_LIMIT 个回合都是 provider_error 时判定端点不可用
+    （2026-08-26 实测：429 配额打满后 52/75 回合成废数据），抛
+    EndpointUnavailable 立即中止——省下剩余额度等恢复后重跑（缓存使已完成
+    部分零成本重放）。孤立的单次端点错误不受影响，照旧诚实计入。
     """
     the_tasks = tasks if tasks is not None else live_suite_tasks()
     records: list[EpisodeRecord] = []
+    error_streak = 0
     for t in the_tasks:
         for arm in ARMS:
             factory = (make_naive_llm_arm(provider, budget)
@@ -406,6 +417,15 @@ def evaluate_llm_suite(
                         traces_summary=tail,
                     )
                 )
+                error_streak = (
+                    error_streak + 1 if "provider_error" in tail else 0
+                )
+                if error_streak >= PROVIDER_ERROR_STREAK_LIMIT:
+                    raise EndpointUnavailable(
+                        f"连续 {error_streak} 回合 provider_error——端点不可用"
+                        f"或配额耗尽，已在 {len(records)} 回合后中止（结果无效，"
+                        "勿引用）；待额度恢复重跑，缓存回放零成本。"
+                    )
     return SuiteReport(
         arms=_suite_arm_reports(records, seed), records=records, budget=budget,
         repeats=repeats, n_tasks=len(the_tasks), seed=seed,

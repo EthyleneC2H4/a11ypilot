@@ -229,7 +229,11 @@ def experiment(
         raise typer.Exit(code=2)
 
     if tasks_n > 0 or full:
-        from .harness import evaluate_llm_suite, live_suite_tasks
+        from .harness import (
+            EndpointUnavailable,
+            evaluate_llm_suite,
+            live_suite_tasks,
+        )
         from .report import build_html_report
 
         if full:
@@ -239,7 +243,11 @@ def experiment(
             subset = live_suite_tasks()[:max(tasks_n, 0)]
         console.rule(f"[bold]LLMPolicy 套件级三方对比（{provider.model}，"
                      f"{len(subset)} 任务 × 3 臂 × {repeats} 重复）[/bold]")
-        sr = evaluate_llm_suite(provider, tasks=subset, repeats=repeats)
+        try:
+            sr = evaluate_llm_suite(provider, tasks=subset, repeats=repeats)
+        except EndpointUnavailable as exc:
+            console.print(f"[red]端点不可用，套件中止：{exc}[/red]")
+            raise typer.Exit(code=3) from exc
         table = Table(show_lines=False)
         for col in ("配置臂", "成功率", "平均步数", "溢出率", "锚点丢失",
                     "策略LLM", "摘要LLM"):
