@@ -146,7 +146,10 @@ def run_task(
     prev_snapshot = browser.snapshot()
     retries = 0
     last_error_text = ""
-    current_ctx = ""
+    # 策略首步输入 = 初始页面观察：空历史下压缩是恒等变换，此处不经压缩器
+    # 直接喂原始快照（不触碰 prompt_tokens 记账——那从首个成功步的 render
+    # 起算）。修复 LLMPolicy 冷启动盲区：否则首步只见「(空)」，模型只能瞎猜。
+    current_ctx = prev_snapshot
 
     while not policy.exhausted and step < 60:
         action = policy.next_action(current_ctx)
