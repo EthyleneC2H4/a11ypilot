@@ -1,32 +1,14 @@
-<div align="center">
-
 # A11yPilot
 
-### 对浏览器 Agent 而言，上下文不是越全越好——而是越「可检索」越好。
+[English](README.md) · **简体中文**
 
-**无障碍树（accessibility tree）浏览器 Agent 的观察历史压缩器，以三方对照实验量化其贡献。**
+A11yPilot 研究浏览器智能体如何压缩无障碍树的历史记录，并在需要时取回细节。
 
-[English](README.md) · 简体中文
+## 结账前还记得购物车吗？
 
-![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![uv](https://img.shields.io/badge/uv-managed-DE5FE9)
-![Tests](https://img.shields.io/badge/tests-offline%20deterministic%20%C2%B7%20green-16a34a)
-![Playwright](https://img.shields.io/badge/browser-dual--track%20(Fake%20%7C%20Playwright)-ca8a04)
-![Cost](https://img.shields.io/badge/LLM-free--tier%20only-f97316)
-![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)
+想象你在[示例商店](examples/shop/)把商品放入购物车，浏览多个页面后才结账。原始快照会不断占用上下文，简单摘要又可能漏掉商品数量。A11yPilot 保留关键状态，给重复观察去重，并用检索句柄找回较早的细节。
 
-</div>
-
----
-
-LLM 浏览器 Agent 把每一步观察都堆进不断增长的上下文。长程任务上，这个上下文要么
-**撑爆窗口**，要么用陈旧快照**淹没模型注意力**。标准解法——周期性通用摘要——省了
-token，却会悄悄蒸发掉 Agent 稍后最需要的状态：购物车里有什么、表单已填了什么、
-哪个 URL 失败过、上一条报错是什么。
-
-A11yPilot 把「历史压缩」当作一等研究对象：不靠嘴上说"我们的压缩器更好"，而是把
-主张钉在**三方对照实验**上——机器可查的指标、固化臂间关系的哨兵测试、以及禁止
-过度声称的诚实纪律。
+运行 `uv run a11ypilot demo` 体验离线对照。下面的三组实验分别度量上下文溢出、关键状态丢失和任务成功率。
 
 ## 三方配置臂
 

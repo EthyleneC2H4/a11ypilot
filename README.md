@@ -1,35 +1,14 @@
-<div align="center">
-
 # A11yPilot
 
-### For browser agents, context isn't better when it's bigger — it's better when it's *retrievable*.
+**English** · [简体中文](README.zh-CN.md)
 
-**An observation-history compressor for accessibility-tree browser agents,
-quantified through a controlled three-arm comparison.**
+A11yPilot compresses a browser agent’s history of accessibility trees while preserving a way to retrieve earlier observations.
 
-English · [简体中文](README.zh-CN.md)
+## What was in the cart?
 
-![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![uv](https://img.shields.io/badge/uv-managed-DE5FE9)
-![Tests](https://img.shields.io/badge/tests-offline%20deterministic%20%C2%B7%20green-16a34a)
-![Playwright](https://img.shields.io/badge/browser-dual--track%20(Fake%20%7C%20Playwright)-ca8a04)
-![Cost](https://img.shields.io/badge/LLM-free--tier%20only-f97316)
-![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)
+Imagine adding an item in the [sample shop](examples/shop/), browsing several pages and returning at checkout. Keeping every snapshot consumes context. A short summary might omit the quantity. A11yPilot retains key state, deduplicates repeated observations and gives the agent retrieval handles for older details.
 
-</div>
-
----
-
-LLM browser agents keep every observation in a growing context. On long tasks that
-context either **overflows** the window or **drowns the model's attention** in stale
-snapshots. The standard fix — generic periodic summarization — saves tokens but
-silently evaporates precisely the state an agent needs hours later: what's in the
-cart, what the form already says, which URL failed, what the last error was.
-
-A11yPilot treats history compression as a first-class research object. Instead of
-asserting "our compressor is better," it pins the claim to a **three-arm controlled
-experiment** with machine-checkable metrics, sentinel tests that freeze the
-relations between arms, and an honesty discipline that forbids overclaiming.
+Run `uv run a11ypilot demo` offline. The three arms below track context overflow, lost state and task success separately.
 
 ## The three arms
 
