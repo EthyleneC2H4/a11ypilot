@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="254" viewBox="0 0 880 254" role="img" aria-labelledby="title desc">
+<title id="title">Offline history compression experiment</title>
+<desc id="desc">On the same scripted task, no compression overflowed the context window. Naive summarization lost 19 anchors. A11yPilot retained all anchors within the window.</desc>
+<rect x="0" y="0" width="880" height="254" rx="16" fill="#101925"/>
+<text x="28" y="40" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#F2F7FF">Keeping the cart in context</text>
+<text x="850" y="40" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="end" fill="#B0C1D3">15 steps  /  3 runs per arm</text>
+<line x1="28" y1="60" x2="850" y2="60" stroke="#344358" stroke-width="1"/>
+<text x="29" y="95" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="start" fill="#B0C1D3">History</text>
+<text x="219" y="95" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="start" fill="#B0C1D3">Prompt estimate</text>
+<text x="663" y="95" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="end" fill="#B0C1D3">Overflow</text>
+<text x="847" y="95" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="end" fill="#B0C1D3">Lost anchors</text>
+<text x="29" y="135" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="400" text-anchor="start" fill="#F2F7FF">Full history</text>
+<rect x="220" y="120" width="222" height="18" rx="4" fill="#7DA6D9"/>
+<text x="522" y="135" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="500" text-anchor="end" fill="#F2F7FF">3,602</text>
+<text x="660" y="135" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="500" text-anchor="end" fill="#FFB19E">100%</text>
+<text x="845" y="135" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="500" text-anchor="end" fill="#F2F7FF">0</text>
+<text x="29" y="182" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="400" text-anchor="start" fill="#F2F7FF">Summary</text>
+<rect x="220" y="167" width="119.012" height="18" rx="4" fill="#7DA6D9"/>
+<text x="522" y="182" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="500" text-anchor="end" fill="#F2F7FF">1,931</text>
+<text x="660" y="182" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="500" text-anchor="end" fill="#F2F7FF">0%</text>
+<text x="845" y="182" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="500" text-anchor="end" fill="#FFB19E">19</text>
+<text x="29" y="229" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="600" text-anchor="start" fill="#F2F7FF">A11yPilot</text>
+<rect x="220" y="214" width="164.867" height="18" rx="4" fill="#58DFCA"/>
+<text x="522" y="229" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="500" text-anchor="end" fill="#F2F7FF">2,675</text>
+<text x="660" y="229" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="500" text-anchor="end" fill="#F2F7FF">0%</text>
+<text x="845" y="229" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="500" text-anchor="end" fill="#F2F7FF">0</text>
+</svg>
